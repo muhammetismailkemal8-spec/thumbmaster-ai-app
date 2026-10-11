@@ -1012,7 +1012,7 @@ export async function executeMultiStageThumbnailPromptPipeline(
   const [videoUnderstanding, originalSignature] = await Promise.all([stage1Promise, stage2Promise]);
 
   // If a reference thumbnail was uploaded, reason directly about the original thumbnail
-  // to elevate it according to the diagnostic weaknesses and improvements ("kapağın analizine göre")
+  // to elevate it according to the diagnostic weaknesses and improvements (based on cover analysis)
   if (originalSignature && input.parsedImage) {
     return await runElevateOriginalThumbnailPrompt(
       ai,

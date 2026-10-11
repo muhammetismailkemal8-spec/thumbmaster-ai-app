@@ -134,24 +134,15 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
                     </button>
                   </div>
                   <p className="text-slate-300 leading-relaxed text-[11px]">
-                    {t.featureNotAvailableSub}
+                    Automatic image generation is disabled. You can preview in the feed simulator or follow the layer assembly guide below.
                   </p>
                   <button
                     type="button"
-                    onClick={() => copyToClipboard(bp?.aiImagePromptEnglish || data.imagePromptForAI, 'prompt')}
-                    className="w-full py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-200 text-[11px] font-semibold flex items-center justify-center space-x-1.5 transition-colors cursor-pointer"
+                    onClick={onOpenSimulator}
+                    className="w-full py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-amber-300 text-[11px] font-semibold flex items-center justify-center space-x-1.5 transition-colors cursor-pointer"
                   >
-                    {copiedPrompt ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        <span className="text-emerald-400 font-bold">{t.copiedText}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-rose-400" />
-                        <span>{t.copyPromptBtn}</span>
-                      </>
-                    )}
+                    <Eye className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Preview in YouTube Feed Simulator</span>
                   </button>
                 </div>
               )}
@@ -224,9 +215,9 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
           </p>
         </div>
 
-        {/* Grid for Obje, Arka Plan, Işıklandırma, Yazı */}
+        {/* Grid for Object, Background, Lighting, Text */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Ana Obje */}
+          {/* Main Object */}
           <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-rose-400 flex items-center space-x-2 border-b border-slate-800 pb-2">
               <Focus className="w-4 h-4" />
@@ -246,7 +237,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
             )}
           </div>
 
-          {/* Arka Plan */}
+          {/* Background */}
           <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center space-x-2 border-b border-slate-800 pb-2">
               <ImageIcon className="w-4 h-4" />
@@ -265,7 +256,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
             )}
           </div>
 
-          {/* Işıklandırma */}
+          {/* Lighting */}
           <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center space-x-2 border-b border-slate-800 pb-2">
               <Sun className="w-4 h-4" />
@@ -283,7 +274,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
             )}
           </div>
 
-          {/* Yazı (Max 2-4 Kelime) */}
+          {/* Text Hook (Max 2-4 Words) */}
           <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center space-x-2 border-b border-slate-800 pb-2">
               <TypeIcon className="w-4 h-4" />
@@ -339,7 +330,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
           )}
         </div>
 
-        {/* İzleyicinin Bakış Rotası (Eye Tracking Path) */}
+        {/* Estimated Viewer Eye Tracking Path */}
         <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 space-y-3">
           <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center space-x-2 border-b border-slate-800 pb-2">
             <Zap className="w-4 h-4 text-amber-400" />
@@ -366,7 +357,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
           </div>
         </div>
 
-        {/* Kullanılan Psikolojik Prensipler */}
+        {/* Applied Psychological Principles */}
         <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 space-y-3">
           <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center space-x-2 border-b border-slate-800 pb-2">
             <Brain className="w-4 h-4 text-sky-400" />
@@ -391,53 +382,81 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
         </div>
       </div>
 
-      {/* 🤖 AI IMAGE PROMPT SECTION */}
-      <div className="bg-slate-950 rounded-2xl border border-rose-500/30 p-6 space-y-4 shadow-xl">
+      {/* 🛠️ GRAPHIC DESIGN LAYER ASSEMBLY GUIDE (CANVA / PHOTOSHOP / FIGMA) */}
+      <div className="bg-slate-950 rounded-2xl border border-rose-500/30 p-6 space-y-5 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div className="flex items-center space-x-2">
-            <span className="text-xl">🤖</span>
+            <span className="text-xl">🛠️</span>
             <h2 className="text-base font-bold text-white uppercase tracking-wider">
-              {t.aiPromptTitle}
+              Layer-by-Layer Graphic Assembly Guide (Photoshop / Canva / Figma)
             </h2>
           </div>
-          <button
-            onClick={() => copyToClipboard(bp?.aiImagePromptEnglish || data.imagePromptForAI, 'prompt')}
-            className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors cursor-pointer shadow-md"
-          >
-            {copiedPrompt ? (
-              <>
-                <Check className="w-4 h-4 text-white" />
-                <span>{t.copiedText}</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-4 h-4" />
-                <span>{t.copyPromptBtn}</span>
-              </>
-            )}
-          </button>
+          <span className="text-xs bg-rose-500/20 text-rose-300 border border-rose-500/40 px-3 py-1 rounded-full font-bold">
+            16:9 Standard (1280x720)
+          </span>
         </div>
 
         <p className="text-xs text-slate-400">
-          {t.aiPromptSub}
+          Build this high-CTR thumbnail concept directly in Canva or Photoshop following this layer assembly order:
         </p>
 
-        <div className="bg-slate-900 p-4 rounded-xl border border-slate-800/90 font-mono text-xs text-slate-200 leading-relaxed break-words selection:bg-rose-500 selection:text-white">
-          {bp?.aiImagePromptEnglish || data.imagePromptForAI}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          {/* Layer 1 */}
+          <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-sky-400 uppercase tracking-wider text-[11px]">Layer 1 • Canvas & Background</span>
+              <span className="text-[10px] text-slate-500 font-mono">Base Layer</span>
+            </div>
+            <p className="text-slate-300 leading-relaxed">
+              {bp?.background ? `${bp.background.environment} (${bp.background.atmosphere}). Blur Level: ${bp.background.blurLevel}.` : data.backgroundDescription}
+            </p>
+          </div>
+
+          {/* Layer 2 */}
+          <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-rose-400 uppercase tracking-wider text-[11px]">Layer 2 • Primary Subject & Lighting</span>
+              <span className="text-[10px] text-slate-500 font-mono">Mid Layer</span>
+            </div>
+            <p className="text-slate-300 leading-relaxed">
+              {bp?.mainObject ? `${bp.mainObject.position} placement at ${bp.mainObject.size} scale. ${bp.mainObject.facialExpression} expression. Add crisp rim-lighting contour around silhouette.` : data.mainFocalSubject}
+            </p>
+          </div>
+
+          {/* Layer 3 */}
+          <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-amber-400 uppercase tracking-wider text-[11px]">Layer 3 • Text Hook Overlay</span>
+              <span className="text-[10px] text-slate-500 font-mono">Top Layer</span>
+            </div>
+            <p className="text-slate-300 leading-relaxed">
+              <span className="text-amber-300 font-bold font-mono">"{bp?.textOverlay.text || data.textHookOnThumbnail}"</span>. Placement: {bp?.textOverlay.position || 'Top-Left'}. Font: {bp?.textOverlay.fontType || 'Heavy Sans-Serif'}, {bp?.textOverlay.color || 'Yellow/White'} fill with black outline or drop shadow.
+            </p>
+          </div>
+
+          {/* Layer 4 */}
+          <div className="bg-slate-900 p-4 rounded-xl border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-emerald-400 uppercase tracking-wider text-[11px]">Layer 4 • Timestamp Dead Zone Clearance</span>
+              <span className="text-[10px] text-slate-500 font-mono">Safety Check</span>
+            </div>
+            <p className="text-slate-300 leading-relaxed">
+              Keep the bottom-right corner (20% x 20% area) completely clear. The YouTube duration badge (e.g. 14:28) will obscure this zone across all devices.
+            </p>
+          </div>
         </div>
 
         {/* Tag pills */}
-        <div className="flex flex-wrap gap-2 text-[10px] font-mono text-slate-400">
-          <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800 text-rose-300 font-bold">--ar 16:9</span>
-          <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800">Mobile Feed Optimized</span>
+        <div className="flex flex-wrap gap-2 text-[10px] font-mono text-slate-400 pt-1">
+          <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800 text-rose-300 font-bold">1280x720 (16:9)</span>
           <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800">Single Dominant Focal Point</span>
+          <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800">Mobile 0.5s Comprehension</span>
+          <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800">Timestamp Protected</span>
           <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800">High Silhouette Separation</span>
-          <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800">No Watermark</span>
-          <span className="bg-slate-900 px-2.5 py-1 rounded-md border border-slate-800">Curiosity Gap</span>
         </div>
       </div>
 
-      {/* 📋 NEDEN BU TASARIM DAHA GÜÇLÜ? */}
+      {/* 📋 WHY THIS DESIGN IS STRONGER */}
       <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-6 space-y-4">
         <h2 className="text-base font-bold text-white flex items-center space-x-2 border-b border-slate-800 pb-3">
           <span className="text-xl">📋</span>
@@ -462,7 +481,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
         </div>
       </div>
 
-      {/* 📈 BEKLENEN ETKİ */}
+      {/* 📈 EXPECTED IMPACT */}
       <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-6 space-y-4">
         <h2 className="text-base font-bold text-white flex items-center space-x-2 border-b border-slate-800 pb-3">
           <span className="text-xl">📈</span>

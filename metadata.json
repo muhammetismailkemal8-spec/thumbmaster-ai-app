@@ -1,6 +1,6 @@
 {
   "name": "ThumbMaster AI",
-  "description": "YouTube video konuları için yapay zeka destekli kapak (thumbnail) görseli analiz, CTR optimizasyon ve tasarım rehber platformu.",
+  "description": "Professional YouTube thumbnail diagnostic analysis, CTR optimization, and actionable visual revision platform.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

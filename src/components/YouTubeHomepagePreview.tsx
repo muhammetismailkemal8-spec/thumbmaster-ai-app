@@ -40,10 +40,133 @@ export interface SurroundingVideo {
   isCustom?: boolean;
 }
 
-// Exactly the 10 verified YouTube covers uploaded by user
+// Exactly the user-uploaded covers ONLY (10 Tech & Software, 10 Entertainment & Comedy)
 export const USER_EXACT_COVERS: SurroundingVideo[] = [
+  // 1. TECH & SOFTWARE (10 User-Uploaded Exact Covers)
   {
-    id: 'user-cover-1',
+    id: 'tech-user-1',
+    title: 'iPhone 16 Pro Max - The Honest Review (Pro Max)',
+    channel: 'Unbox Therapy',
+    avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/01_Pro_Max.jpg',
+    views: '4.1M views',
+    timeAgo: '1 month ago',
+    duration: '16:40',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-2',
+    title: 'I Tested the $1,000 Futuristic AR Smart HUD Glasses',
+    channel: 'InnoTech Reviews',
+    avatarUrl: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/02_Gozluk.jpg',
+    views: '1.8M views',
+    timeAgo: '3 weeks ago',
+    duration: '12:15',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-3',
+    title: 'I Bought the World’s Weirdest Bendable Smartphone',
+    channel: 'Mrwhosetheboss',
+    avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/03_Telefonlar.jpg',
+    views: '9.2M views',
+    timeAgo: '2 months ago',
+    duration: '14:50',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-4',
+    title: 'Why Apple’s Ecosystem is an Unbreakable Trap',
+    channel: 'Mrwhosetheboss',
+    avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/04_Apple_Ekosistemi.jpg',
+    views: '6.8M views',
+    timeAgo: '4 months ago',
+    duration: '19:22',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-5',
+    title: 'Apple Intelligence & Siri Glow: The Complete Review',
+    channel: 'Marques Brownlee',
+    avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/05_Siri.jpg',
+    views: '5.4M views',
+    timeAgo: '3 months ago',
+    duration: '18:30',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-6',
+    title: 'Android 15 is Finally Here: The Full Experience',
+    channel: 'Marques Brownlee',
+    avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/06_Android.jpg',
+    views: '3.9M views',
+    timeAgo: '5 months ago',
+    duration: '15:10',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-7',
+    title: 'Your Router is Garbage... (Build Your Own Router)',
+    channel: 'NetworkChuck',
+    avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/07_Router.jpg',
+    views: '2.6M views',
+    timeAgo: '6 months ago',
+    duration: '21:05',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-8',
+    title: 'I Ran Claude Code on a Phone (Autonomous AI Agent)',
+    channel: 'NetworkChuck',
+    avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/08_Claude_Telefon.jpg',
+    views: '1.4M views',
+    timeAgo: '2 weeks ago',
+    duration: '13:40',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-9',
+    title: 'Start Earning with Code: Complete Modern Roadmap',
+    channel: 'DevFlow Studio',
+    avatarUrl: 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/09_Kodlama.jpg',
+    views: '880K views',
+    timeAgo: '1 month ago',
+    duration: '17:55',
+    verified: true,
+    category: 'Tech & Software',
+  },
+  {
+    id: 'tech-user-10',
+    title: 'Day in the Life of a $67/hr Amazon Software Engineer',
+    channel: 'Tech Career Vault',
+    avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80',
+    thumbnailUrl: '/covers/10_Yazilimci.jpg',
+    views: '1.9M views',
+    timeAgo: '2 months ago',
+    duration: '11:45',
+    verified: true,
+    category: 'Tech & Software',
+  },
+
+  // 2. ENTERTAINMENT & COMEDY (10 User-Uploaded Exact Covers)
+  {
+    id: 'ent-user-1',
     title: '1 to 100 Years Old Fight For $500,000',
     channel: 'MrBeast',
     avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
@@ -55,7 +178,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-2',
+    id: 'ent-user-2',
     title: 'I Caught A Casino Cheater With Smart Glasses',
     channel: 'Airrack',
     avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80',
@@ -67,7 +190,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-3',
+    id: 'ent-user-3',
     title: 'Real Life Rocket League Edition 2 | Dude Perfect',
     channel: 'Dude Perfect',
     avatarUrl: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=120&q=80',
@@ -79,7 +202,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-4',
+    id: 'ent-user-4',
     title: 'I Entered the World’s Most Dangerous Cheese Race (And Won?)',
     channel: 'Zac Alsop',
     avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80',
@@ -91,7 +214,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-5',
+    id: 'ent-user-5',
     title: 'I Climbed the World’s Steepest Hill on an Impossible Spiked Bike',
     channel: 'Zac Alsop',
     avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80',
@@ -103,7 +226,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-6',
+    id: 'ent-user-6',
     title: 'Sidemen $100,000 vs $100 Basketball Match (Pro vs Noobs)',
     channel: 'Sidemen',
     avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=120&q=80',
@@ -115,7 +238,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-7',
+    id: 'ent-user-7',
     title: 'Extreme $1,000,000,000 Cruise Ship Hide and Seek (7/20 Found)',
     channel: 'Sidemen',
     avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=120&q=80',
@@ -127,7 +250,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-8',
+    id: 'ent-user-8',
     title: 'I Hired A Hollywood Stunt Double To Live My Life (Fake Bar Fight)',
     channel: 'Max Fosh',
     avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=120&q=80',
@@ -139,7 +262,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-9',
+    id: 'ent-user-9',
     title: 'Survive 100 Days Trapped In A Grocery Store, Win $500,000 (Day 201)',
     channel: 'MrBeast',
     avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
@@ -151,7 +274,7 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
     category: 'Entertainment & Comedy',
   },
   {
-    id: 'user-cover-10',
+    id: 'ent-user-10',
     title: 'I Trapped 100 People in a $10,000,000 Luxury Hotel (Call 911!)',
     channel: 'Airrack',
     avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80',
@@ -164,15 +287,15 @@ export const USER_EXACT_COVERS: SurroundingVideo[] = [
   },
 ];
 
-// Official category names matching the dropdown in photo 2
+// The categories matching the main dropdown
 const OFFICIAL_CATEGORIES = [
-  'All',
   'Tech & Software',
+  'Entertainment & Comedy',
+  'All',
   'Finance & Business',
   'Gaming & Challenge',
   'Education & Tutorial',
   'Vlog & Lifestyle',
-  'Entertainment & Comedy',
   'Science & Documentary',
   'Fitness & Sports',
 ];
@@ -184,11 +307,22 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 }) => {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
-  const [activeChip, setActiveChip] = useState<string>('All');
+  const [activeChip, setActiveChip] = useState<string>('Tech & Software');
   const [userSlotIndex, setUserSlotIndex] = useState<number>(1);
+  
+  // Clear any old legacy cache on component mount to prevent stale/mock data from surfacing
   const [videosList, setVideosList] = useState<SurroundingVideo[]>(() => {
     try {
-      const stored = localStorage.getItem('thumbmaster_user_covers_v4');
+      // Purge old keys
+      [
+        'thumbmaster_custom_covers',
+        'thumbmaster_custom_covers_v2',
+        'thumbmaster_user_covers_v3',
+        'thumbmaster_user_covers_v4',
+        'thumbmaster_user_covers_v5',
+      ].forEach((key) => localStorage.removeItem(key));
+
+      const stored = localStorage.getItem('thumbmaster_exact_user_covers_v6');
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -203,7 +337,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
   // Modal & Edit State
   const [isManageModalOpen, setIsManageModalOpen] = useState<boolean>(false);
-  const [selectedUploadCategory, setSelectedUploadCategory] = useState<string>('Entertainment & Comedy');
+  const [selectedUploadCategory, setSelectedUploadCategory] = useState<string>('Tech & Software');
   const [customTitleInput, setCustomTitleInput] = useState<string>('');
   const [customChannelInput, setCustomChannelInput] = useState<string>('');
   const [customImageUrlInput, setCustomImageUrlInput] = useState<string>('');
@@ -214,7 +348,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem('thumbmaster_user_covers_v4', JSON.stringify(videosList));
+      localStorage.setItem('thumbmaster_exact_user_covers_v6', JSON.stringify(videosList));
     } catch (e) {
       console.warn('Could not save covers to storage', e);
     }
@@ -222,16 +356,17 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
   const displayTitle = videoTitle && videoTitle.trim() ? videoTitle : 'Your Video Title';
   const effectiveThumbnail =
-    thumbnailUrl || '/covers/01_MrBeast_Yas_Yarisi.jpg';
+    thumbnailUrl || (activeChip === 'Tech & Software' ? '/covers/01_Pro_Max.jpg' : '/covers/01_MrBeast_Yas_Yarisi.jpg');
 
-  // Filter videos according to selected category chip
+  // Filter videos according to selected category chip strictly
   const filteredVideos =
     activeChip === 'All'
       ? videosList
-      : videosList.filter((v) => v.category.toLowerCase() === activeChip.toLowerCase());
+      : videosList.filter(
+          (v) => v.category.trim().toLowerCase() === activeChip.trim().toLowerCase()
+        );
 
-  // Show filtered videos, or all if none in category
-  const displaySurroundingVideos = filteredVideos.length > 0 ? filteredVideos : videosList;
+  const displaySurroundingVideos = filteredVideos;
   const clampedIndex = Math.min(Math.max(0, userSlotIndex), displaySurroundingVideos.length);
 
   // Handle file uploads
@@ -250,7 +385,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
           title:
             customTitleInput.trim() ||
             file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ') ||
-            `Kapak #${index + 1}`,
+            `Cover #${index + 1}`,
           channel: customChannelInput.trim() || 'Custom Creator',
           avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
           thumbnailUrl: base64Data,
@@ -302,8 +437,8 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
     const newVideo: SurroundingVideo = {
       id: `custom-url-${Date.now()}`,
-      title: customTitleInput.trim() || 'Özel Video Kapağı',
-      channel: customChannelInput.trim() || 'Özel Kanal',
+      title: customTitleInput.trim() || 'Custom Video',
+      channel: customChannelInput.trim() || 'Custom Creator',
       avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
       thumbnailUrl: customImageUrlInput.trim(),
       views: '1.2M views',
@@ -322,7 +457,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
   const handleResetToDefaults = () => {
     setVideosList(USER_EXACT_COVERS);
-    localStorage.removeItem('thumbmaster_user_covers_v4');
+    localStorage.removeItem('thumbmaster_exact_user_covers_v6');
   };
 
   const handleDeleteVideo = (id: string) => {
@@ -356,13 +491,13 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
           <div>
             <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-xs font-semibold text-rose-400 mb-2">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Gerçek YouTube Akış Simülatörü</span>
+              <span>YouTube Homepage Feed Simulator</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-              Kapağınızı Gerçek YouTube Akışında Test Edin
+              Test Your Thumbnail in the Real YouTube Feed
             </h2>
             <p className="text-sm text-slate-400 mt-1 max-w-2xl">
-              Yüklediğiniz 10 adet orijinal YouTube kapağı arasında kendi kapağınızın nasıl öne çıktığını kategorilere göre inceleyin.
+              Compare your thumbnail side-by-side with real high-performing covers across Tech & Software and Entertainment.
             </p>
           </div>
 
@@ -373,10 +508,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               type="button"
               onClick={() => setIsManageModalOpen(true)}
               className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-md hover:from-rose-500 hover:to-amber-500 transition-all cursor-pointer"
-              title="Kapakları yönetin veya yenilerini ekleyin"
+              title="Manage or upload custom thumbnail covers"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>Kapakları Yönet ({videosList.length})</span>
+              <span>Manage Covers ({videosList.length})</span>
             </button>
 
             {/* Device Switcher */}
@@ -387,10 +522,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   device === 'desktop' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
-                title="Masaüstü görünümü"
+                title="Desktop feed view"
               >
                 <Monitor className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Masaüstü</span>
+                <span className="hidden sm:inline">Desktop</span>
               </button>
               <button
                 type="button"
@@ -398,10 +533,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   device === 'mobile' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
-                title="Mobil görünüm"
+                title="Mobile feed view"
               >
                 <Smartphone className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Mobil</span>
+                <span className="hidden sm:inline">Mobile</span>
               </button>
             </div>
 
@@ -413,10 +548,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   theme === 'dark' ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
-                title="Koyu Tema"
+                title="Dark theme"
               >
                 <Moon className="w-3.5 h-3.5 text-sky-400" />
-                <span className="hidden sm:inline">Koyu</span>
+                <span className="hidden sm:inline">Dark</span>
               </button>
               <button
                 type="button"
@@ -424,10 +559,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   theme === 'light' ? 'bg-slate-200 text-slate-900 font-bold shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
-                title="Açık Tema"
+                title="Light theme"
               >
                 <Sun className="w-3.5 h-3.5 text-amber-500" />
-                <span className="hidden sm:inline">Açık</span>
+                <span className="hidden sm:inline">Light</span>
               </button>
             </div>
 
@@ -436,10 +571,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               type="button"
               onClick={() => setUserSlotIndex((prev) => (prev + 1) % 4)}
               className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-950 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 transition-colors"
-              title="Kapağınızın sayfadaki sırasını değiştirin"
+              title="Shuffle your thumbnail position in the feed"
             >
               <Shuffle className="w-3.5 h-3.5 text-rose-400" />
-              <span className="hidden sm:inline">Sıra: {clampedIndex + 1}</span>
+              <span className="hidden sm:inline">Slot: #{clampedIndex + 1}</span>
             </button>
           </div>
         </div>
@@ -536,7 +671,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
           </div>
         </div>
 
-        {/* Category Filter Chips Bar - Exactly the 8 official categories */}
+        {/* Category Filter Chips Bar */}
         <div
           className={`px-4 sm:px-6 py-2.5 border-b overflow-x-auto scrollbar-none flex items-center space-x-2 ${
             theme === 'dark' ? 'border-[#272727] bg-[#0f0f0f]' : 'border-slate-200 bg-white'
@@ -544,6 +679,11 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
         >
           {OFFICIAL_CATEGORIES.map((chip) => {
             const isSelected = activeChip === chip;
+            const count =
+              chip === 'All'
+                ? videosList.length
+                : videosList.filter((v) => v.category.toLowerCase() === chip.toLowerCase()).length;
+
             return (
               <button
                 key={chip}
@@ -560,9 +700,15 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 }`}
               >
                 <span>{chip}</span>
-                {chip === 'Entertainment & Comedy' && (
-                  <span className={`text-[10px] px-1 rounded font-bold ${isSelected ? 'bg-rose-600 text-white' : 'bg-rose-500/20 text-rose-300'}`}>
-                    10
+                {count > 0 && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                      isSelected
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-rose-500/20 text-rose-300'
+                    }`}
+                  >
+                    {count}
                   </span>
                 )}
               </button>
@@ -572,181 +718,207 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
         {/* Video Cards Grid */}
         <div className="p-4 sm:p-6 lg:p-8">
-          <div
-            className={`grid gap-x-4 gap-y-7 transition-all ${
-              device === 'mobile'
-                ? 'grid-cols-1 max-w-sm mx-auto'
-                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
-            }`}
-          >
-            {/* Render cards with user's video inserted at clampedIndex */}
-            {(() => {
-              const cards: React.ReactNode[] = [];
-              let surroundingIdx = 0;
+          {displaySurroundingVideos.length === 0 ? (
+            <div className="py-16 text-center space-y-3 bg-slate-900/40 rounded-2xl border border-dashed border-slate-800 p-8">
+              <ImageIcon className="w-10 h-10 text-slate-600 mx-auto" />
+              <h3 className="text-sm font-semibold text-white">No covers found in this category</h3>
+              <p className="text-xs text-slate-400 max-w-md mx-auto">
+                Currently featuring <strong>Tech & Software (10 covers)</strong> and <strong>Entertainment & Comedy (10 covers)</strong>.
+              </p>
+              <div className="pt-2 flex justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveChip('Tech & Software')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                >
+                  Tech & Software (10)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveChip('Entertainment & Comedy')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                >
+                  Entertainment & Comedy (10)
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div
+              className={`grid gap-x-4 gap-y-7 transition-all ${
+                device === 'mobile'
+                  ? 'grid-cols-1 max-w-sm mx-auto'
+                  : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+              }`}
+            >
+              {/* Render cards with user's video inserted at clampedIndex */}
+              {(() => {
+                const cards: React.ReactNode[] = [];
+                let surroundingIdx = 0;
 
-              for (let i = 0; i <= displaySurroundingVideos.length; i++) {
-                if (i === clampedIndex) {
-                  // User's Uploaded Video Card
-                  cards.push(
-                    <div
-                      key="user-video-card"
-                      className="group flex flex-col space-y-2.5 transition-transform duration-200 hover:-translate-y-1 relative"
-                    >
-                      {/* Thumbnail Container */}
-                      <div className="relative aspect-video rounded-xl overflow-hidden bg-black shadow-md border-2 border-rose-500/90 ring-2 ring-rose-500/30">
-                        <img
-                          src={effectiveThumbnail}
-                          alt="Sizin kapak görseliniz"
-                          className="w-full h-full object-cover"
-                        />
-
-                        {/* YouTube Timestamp Badge */}
-                        <div className="absolute bottom-2 right-2 bg-black/85 text-white font-mono text-[11px] font-bold px-1.5 py-0.5 rounded shadow">
-                          12:48
-                        </div>
-
-                        {/* Active Badge */}
-                        <div className="absolute top-2 left-2 flex items-center space-x-1.5 bg-rose-600/95 backdrop-blur-sm text-white text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md shadow-md ring-1 ring-white/30">
-                          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                          <span>Sizin Kapağınız</span>
-                        </div>
-                      </div>
-
-                      {/* Video Details */}
-                      <div className="flex space-x-3 pt-1">
-                        <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-rose-600 via-pink-600 to-amber-500 flex items-center justify-center text-white text-xs font-bold shrink-0 shadow-sm ring-1 ring-rose-400/40">
-                          {channelName.charAt(0).toUpperCase()}
-                        </div>
-
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <h3
-                            className={`font-semibold text-sm leading-snug line-clamp-2 ${
-                              theme === 'dark' ? 'text-white' : 'text-slate-900'
-                            }`}
-                            title={displayTitle}
-                          >
-                            {displayTitle}
-                          </h3>
-
-                          <div
-                            className={`text-xs flex items-center space-x-1 ${
-                              theme === 'dark' ? 'text-slate-400' : 'text-slate-600'
-                            }`}
-                          >
-                            <span className="truncate">{channelName}</span>
-                            <CheckCircle2 className="w-3.5 h-3.5 text-rose-400 inline shrink-0" />
-                          </div>
-
-                          <div
-                            className={`text-xs ${
-                              theme === 'dark' ? 'text-slate-400' : 'text-slate-500'
-                            }`}
-                          >
-                            14K görüntüleme • 2 saat önce
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                }
-
-                if (surroundingIdx < displaySurroundingVideos.length) {
-                  const video = displaySurroundingVideos[surroundingIdx];
-                  surroundingIdx++;
-
-                  cards.push(
-                    <div
-                      key={video.id}
-                      className="group flex flex-col space-y-2.5 transition-transform duration-200 hover:-translate-y-1 relative"
-                    >
-                      {/* Thumbnail Image Container */}
-                      <div className="relative aspect-video rounded-xl overflow-hidden shadow-md bg-slate-900 border border-slate-700/40 select-none">
-                        <img
-                          src={video.thumbnailUrl}
-                          alt={video.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          loading="lazy"
-                        />
-
-                        {/* Top Category Badge */}
-                        <div className="absolute top-2 left-2 flex items-center space-x-1">
-                          <span className="text-[10px] font-semibold tracking-wide px-2 py-0.5 rounded-md bg-black/75 text-slate-200 backdrop-blur-md border border-white/10">
-                            {video.category}
-                          </span>
-                        </div>
-
-                        {/* Quick Replace Cover Button on Card Hover */}
-                        <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex items-center space-x-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReplaceTargetId(video.id);
-                              singleReplaceInputRef.current?.click();
-                            }}
-                            className="p-1 rounded bg-black/80 hover:bg-rose-600 text-white text-[10px] backdrop-blur transition-colors"
-                            title="Bu görseli değiştirin"
-                          >
-                            <ImageIcon className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        {/* Bottom Duration Badge */}
-                        <div className="absolute bottom-2 right-2 bg-black/85 text-white font-mono text-[11px] font-bold px-1.5 py-0.5 rounded shadow">
-                          {video.duration}
-                        </div>
-                      </div>
-
-                      {/* Video Details */}
-                      <div className="flex space-x-3 pt-1">
-                        <div className="w-9 h-9 rounded-full overflow-hidden shrink-0 shadow-sm border border-slate-700/50 bg-slate-800">
+                for (let i = 0; i <= displaySurroundingVideos.length; i++) {
+                  if (i === clampedIndex) {
+                    // User's Uploaded Video Card
+                    cards.push(
+                      <div
+                        key="user-video-card"
+                        className="group flex flex-col space-y-2.5 transition-transform duration-200 hover:-translate-y-1 relative"
+                      >
+                        {/* Thumbnail Container */}
+                        <div className="relative aspect-video rounded-xl overflow-hidden bg-black shadow-md border-2 border-rose-500/90 ring-2 ring-rose-500/30">
                           <img
-                            src={video.avatarUrl}
-                            alt={video.channel}
+                            src={effectiveThumbnail}
+                            alt="Your uploaded thumbnail"
                             className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.target as HTMLElement).style.display = 'none';
-                            }}
                           />
-                        </div>
 
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <h3
-                            className={`font-semibold text-sm leading-snug line-clamp-2 ${
-                              theme === 'dark' ? 'text-white' : 'text-slate-900'
-                            }`}
-                            title={video.title}
-                          >
-                            {video.title}
-                          </h3>
-
-                          <div
-                            className={`text-xs flex items-center space-x-1 ${
-                              theme === 'dark' ? 'text-slate-400' : 'text-slate-600'
-                            }`}
-                          >
-                            <span className="truncate">{video.channel}</span>
-                            {video.verified && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-slate-400 inline shrink-0" />
-                            )}
+                          {/* YouTube Timestamp Badge */}
+                          <div className="absolute bottom-2 right-2 bg-black/85 text-white font-mono text-[11px] font-bold px-1.5 py-0.5 rounded shadow">
+                            12:48
                           </div>
 
-                          <div
-                            className={`text-xs ${
-                              theme === 'dark' ? 'text-slate-400' : 'text-slate-500'
-                            }`}
-                          >
-                            {video.views} • {video.timeAgo}
+                          {/* Active Badge */}
+                          <div className="absolute top-2 left-2 flex items-center space-x-1.5 bg-rose-600/95 backdrop-blur-sm text-white text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md shadow-md ring-1 ring-white/30">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                            <span>Your Thumbnail</span>
+                          </div>
+                        </div>
+
+                        {/* Video Details */}
+                        <div className="flex space-x-3 pt-1">
+                          <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-rose-600 via-pink-600 to-amber-500 flex items-center justify-center text-white text-xs font-bold shrink-0 shadow-sm ring-1 ring-rose-400/40">
+                            {channelName.charAt(0).toUpperCase()}
+                          </div>
+
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <h3
+                              className={`font-semibold text-sm leading-snug line-clamp-2 ${
+                                theme === 'dark' ? 'text-white' : 'text-slate-900'
+                              }`}
+                              title={displayTitle}
+                            >
+                              {displayTitle}
+                            </h3>
+
+                            <div
+                              className={`text-xs flex items-center space-x-1 ${
+                                theme === 'dark' ? 'text-slate-400' : 'text-slate-600'
+                              }`}
+                            >
+                              <span className="truncate">{channelName}</span>
+                              <CheckCircle2 className="w-3.5 h-3.5 text-rose-400 inline shrink-0" />
+                            </div>
+
+                            <div
+                              className={`text-xs ${
+                                theme === 'dark' ? 'text-slate-400' : 'text-slate-500'
+                              }`}
+                            >
+                              14K views • 2 hours ago
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                }
-              }
+                    );
+                  }
 
-              return cards;
-            })()}
-          </div>
+                  if (surroundingIdx < displaySurroundingVideos.length) {
+                    const video = displaySurroundingVideos[surroundingIdx];
+                    surroundingIdx++;
+
+                    cards.push(
+                      <div
+                        key={video.id}
+                        className="group flex flex-col space-y-2.5 transition-transform duration-200 hover:-translate-y-1 relative"
+                      >
+                        {/* Thumbnail Image Container */}
+                        <div className="relative aspect-video rounded-xl overflow-hidden shadow-md bg-slate-900 border border-slate-700/40 select-none">
+                          <img
+                            src={video.thumbnailUrl}
+                            alt={video.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            loading="lazy"
+                          />
+
+                          {/* Top Category Badge */}
+                          <div className="absolute top-2 left-2 flex items-center space-x-1">
+                            <span className="text-[10px] font-semibold tracking-wide px-2 py-0.5 rounded-md bg-black/75 text-slate-200 backdrop-blur-md border border-white/10">
+                              {video.category}
+                            </span>
+                          </div>
+
+                          {/* Quick Replace Cover Button on Card Hover */}
+                          <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex items-center space-x-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplaceTargetId(video.id);
+                                singleReplaceInputRef.current?.click();
+                              }}
+                              className="p-1 rounded bg-black/80 hover:bg-rose-600 text-white text-[10px] backdrop-blur transition-colors"
+                              title="Replace this thumbnail"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Bottom Duration Badge */}
+                          <div className="absolute bottom-2 right-2 bg-black/85 text-white font-mono text-[11px] font-bold px-1.5 py-0.5 rounded shadow">
+                            {video.duration}
+                          </div>
+                        </div>
+
+                        {/* Video Details */}
+                        <div className="flex space-x-3 pt-1">
+                          <div className="w-9 h-9 rounded-full overflow-hidden shrink-0 shadow-sm border border-slate-700/50 bg-slate-800">
+                            <img
+                              src={video.avatarUrl}
+                              alt={video.channel}
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.target as HTMLElement).style.display = 'none';
+                              }}
+                            />
+                          </div>
+
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <h3
+                              className={`font-semibold text-sm leading-snug line-clamp-2 ${
+                                theme === 'dark' ? 'text-white' : 'text-slate-900'
+                              }`}
+                              title={video.title}
+                            >
+                              {video.title}
+                            </h3>
+
+                            <div
+                              className={`text-xs flex items-center space-x-1 ${
+                                theme === 'dark' ? 'text-slate-400' : 'text-slate-600'
+                              }`}
+                            >
+                              <span className="truncate">{video.channel}</span>
+                              {video.verified && (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-slate-400 inline shrink-0" />
+                              )}
+                            </div>
+
+                            <div
+                              className={`text-xs ${
+                                theme === 'dark' ? 'text-slate-400' : 'text-slate-500'
+                              }`}
+                            >
+                              {video.views} • {video.timeAgo}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+                }
+
+                return cards;
+              })()}
+            </div>
+          )}
         </div>
 
         {/* Informational Guidance Footer */}
@@ -760,11 +932,11 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
           <div className="flex items-center space-x-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
             <span>
-              <strong>Göz Gezdirme Testi (Glance Test):</strong> Kapağınız, rakiplerin yoğun ve renkli tasarımları arasında ilk 2 saniyede fark ediliyor mu?
+              <strong>Glance Test:</strong> Does your thumbnail stand out within the first 2 seconds against dense, colorful competitor designs?
             </span>
           </div>
           <div className="flex items-center space-x-3 text-[11px] opacity-75">
-            <span>Seçtiğiniz 10 Orijinal YouTube Kapağı</span>
+            <span>{videosList.length} Total YouTube Covers</span>
             <span>•</span>
             <button
               type="button"
@@ -772,7 +944,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               className="text-rose-400 hover:underline flex items-center space-x-1 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Orijinal 10 Kapağa Sıfırla</span>
+              <span>Reset to Original Covers</span>
             </button>
           </div>
         </div>
@@ -786,7 +958,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
             <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Upload className="w-5 h-5 text-rose-500" />
-                <h3 className="font-bold text-lg text-white">Kapakları Yönet & Yeni Kapak Ekle</h3>
+                <h3 className="font-bold text-lg text-white">Manage Covers & Add New Cover</h3>
               </div>
               <button
                 type="button"
@@ -803,12 +975,12 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-4">
                 <h4 className="font-semibold text-white flex items-center space-x-2">
                   <Plus className="w-4 h-4 text-emerald-400" />
-                  <span>Yeni Kapak Görseli Ekle</span>
+                  <span>Add New Cover Image</span>
                 </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">Kategori:</label>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Category:</label>
                     <select
                       value={selectedUploadCategory}
                       onChange={(e) => setSelectedUploadCategory(e.target.value)}
@@ -823,10 +995,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">Video Başlığı (İsteğe bağlı):</label>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Video Title (Optional):</label>
                     <input
                       type="text"
-                      placeholder="Örn: 100 Gün Hayatta Kalma..."
+                      placeholder="e.g. Surviving 100 Days in the Wild..."
                       value={customTitleInput}
                       onChange={(e) => setCustomTitleInput(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-rose-500 text-xs"
@@ -834,10 +1006,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">Kanal İsmi (İsteğe bağlı):</label>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">Channel Name (Optional):</label>
                     <input
                       type="text"
-                      placeholder="Örn: MrBeast, Airrack..."
+                      placeholder="e.g. Marques Brownlee, NetworkChuck..."
                       value={customChannelInput}
                       onChange={(e) => setCustomChannelInput(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-rose-500 text-xs"
@@ -853,15 +1025,15 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                     className="flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-md transition-colors cursor-pointer"
                   >
                     <Upload className="w-4 h-4" />
-                    <span>Bilgisayardan Görsel Seç</span>
+                    <span>Choose Image from Device</span>
                   </button>
 
-                  <span className="text-xs text-slate-500">veya URL:</span>
+                  <span className="text-xs text-slate-500">or Image URL:</span>
 
                   <form onSubmit={handleAddFromUrl} className="flex-1 flex min-w-[200px] gap-2">
                     <input
                       type="url"
-                      placeholder="https://... görsel linki"
+                      placeholder="https://... image link"
                       value={customImageUrlInput}
                       onChange={(e) => setCustomImageUrlInput(e.target.value)}
                       className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-rose-500"
@@ -870,7 +1042,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                       type="submit"
                       className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-semibold text-slate-200"
                     >
-                      Ekle
+                      Add
                     </button>
                   </form>
                 </div>
@@ -879,14 +1051,14 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               {/* List of Current Covers */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="font-semibold text-white">Akıştaki Kapaklar ({videosList.length} Adet)</h4>
+                  <h4 className="font-semibold text-white">Feed Covers ({videosList.length} Total)</h4>
                   <button
                     type="button"
                     onClick={handleResetToDefaults}
                     className="text-xs text-rose-400 hover:underline flex items-center space-x-1"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Sıfırla (10 Kapak)</span>
+                    <span>Reset</span>
                   </button>
                 </div>
 
@@ -913,7 +1085,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                         type="button"
                         onClick={() => handleDeleteVideo(video.id)}
                         className="p-1.5 text-slate-500 hover:text-rose-400 rounded-lg hover:bg-slate-900 transition-colors opacity-80 group-hover:opacity-100"
-                        title="Bu kapağı sil"
+                        title="Delete this cover"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -926,14 +1098,14 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
             {/* Modal Footer */}
             <div className="px-6 py-4 border-t border-slate-800 bg-slate-950 flex items-center justify-between">
               <span className="text-xs text-slate-400">
-                Kapaklar tarayıcınıza kaydedilir ve akışta canlı gösterilir.
+                Covers are saved locally and previewed live in the feed.
               </span>
               <button
                 type="button"
                 onClick={() => setIsManageModalOpen(false)}
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
               >
-                Tamam
+                Done
               </button>
             </div>
           </div>

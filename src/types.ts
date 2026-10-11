@@ -209,6 +209,22 @@ export interface SemanticAlignmentDetails {
   contradictions?: ContradictionItem[];
 }
 
+export interface ActionableDirective {
+  actionType: 'ADD' | 'REMOVE' | 'ADJUST';
+  targetElement: string;
+  instruction: string;
+  suggestedText?: string;
+  placement?: string;
+  impactReason: string;
+}
+
+export interface ThumbnailRevisionPlan {
+  executiveSummary: string;
+  addDirectives: ActionableDirective[];
+  removeDirectives: ActionableDirective[];
+  adjustDirectives: ActionableDirective[];
+}
+
 export interface AnalysisResult {
   id?: string;
   timestamp?: number;
@@ -225,6 +241,7 @@ export interface AnalysisResult {
   alignmentDetails?: SemanticAlignmentDetails;
   perceptionAnalysis?: PerceptionManagementDetails;
   prioritizedImprovements?: PrioritizedImprovement[];
+  revisionPlan?: ThumbnailRevisionPlan;
   scoringFormula?: string;
 
   // 5 Category Scores

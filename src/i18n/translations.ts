@@ -104,9 +104,31 @@ export const englishTranslations = {
   visualAttentionLabel: 'Visual Clarity',
   emotionalImpactLabel: 'Emotional Resonance',
   abPriorityLabel: 'A/B Test Priority',
-  aiPromptCardTitle: 'AI Image Generation Prompt',
-  aiPromptCardBadge: 'For Midjourney, Gemini, Flux & DALL-E 3',
-  aiPromptCardSub: 'Copy and paste this detailed prompt into an external AI image generator to test this concept hypothesis. Keep video context grounded.',
+  revisionPlanCardTitle: 'Thumbnail Action Directives & Revision Plan',
+  revisionPlanCardBadge: 'Canva & Photoshop Checklist',
+  revisionPlanCardSub:
+    'Deep layer-by-layer design actions: exactly what to ADD, REMOVE, and ADJUST based on deep visual inspection of your original cover.',
+  tabAdd: '➕ ADD',
+  tabRemove: '➖ REMOVE',
+  tabAdjust: '🔄 ADJUST & ENHANCE',
+  ocrStatusTitle: 'Cover Text & OCR Analysis',
+  ocrNoneFound: 'No Text Overlay Detected',
+  ocrNoneFoundSub:
+    'Adding a punchy 2-4 word text hook can dramatically stop mobile scrollers in under 0.5s.',
+  ocrDetected: 'Cover Text Detected:',
+  deadzoneWarningTitle: 'YouTube Duration Badge Collision Alert (Dead Zone)',
+  deadzoneWarningBody:
+    'YouTube places a black timestamp badge (e.g. "14:28") over the bottom-right corner. Clear all key faces, text, and critical details from this zone.',
+  suggestedTextLabel: 'Suggested Hook Text:',
+  placementLabel: 'Canvas Placement:',
+  reasonLabel: 'CTR & Visual Impact:',
+  completedCountLabel: 'Revisions Completed',
+  copyChecklistBtn: 'Copy Revision Checklist',
+  checklistCopied: 'Checklist Copied!',
+  aiPromptCardTitle: 'Thumbnail Action Directives & Revision Plan',
+  aiPromptCardBadge: 'Canva & Photoshop Checklist',
+  aiPromptCardSub:
+    'Deep layer-by-layer design actions: exactly what to ADD, REMOVE, and ADJUST based on deep visual inspection of your original cover.',
 
   // ConceptGuideView
   conceptHeroBadge: 'AI Blueprint & Thumbnail Generator',

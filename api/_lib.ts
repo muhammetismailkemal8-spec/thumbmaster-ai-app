@@ -1179,7 +1179,7 @@ CRITICAL DIRECTIVE 1: THIS IS A YOUTUBE THUMBNAIL, NEVER A MOVIE POSTER!
   5. Maximum 2-3 visual elements total: 1 dominant focal point + 1-2 clear storytelling threats/props.
 
 CRITICAL DIRECTIVE 2: DIRECTLY SOLVE THE WEAKNESSES AND APPLY THE IMPROVEMENTS IDENTIFIED IN YOUR ANALYSIS!
-- The prompt MUST NOT be an isolated description or work as a detached separate team ("kapağın analizine göre çalışsın").
+- The prompt MUST NOT be an isolated description or work as a detached separate concept; it must directly operate based on the cover analysis.
 - It must be the DIRECT VISUAL SOLUTION that executes the fixes for the weaknesses and criticisms you identify in your analysis:
   - If analysis criticized weak contrast: inject powerful rim lighting and bold figure-ground luminance separation.
   - If analysis criticized clutter or competing elements: ruthlessly simplify the scene to the primary subject and max 1-2 key threats.
@@ -1220,20 +1220,28 @@ MANDATORY INTELLIGENT REASONING PIPELINE (execute internally before writing the 
    - Prefer concrete instructions about composition, hierarchy, crop, emotion, scale, contrast, lighting, realism, and mobile readability.
    - Explicitly avoid: generic AI-glossy skin, excessive sharpness everywhere, random dramatic particles, unnecessary lens flares, overcrowded scenes, malformed anatomy, duplicated objects, fake or unreadable text, movie-poster layouts, distant subjects, and decorative clutter.
 
-REQUIRED FINAL PROMPT STRUCTURE:
-Build 'aiImagePrompt' in this logical order into a single, cohesive, polished English prompt (ready to copy, no markdown headings):
-1. Thumbnail objective and connection to the video title
-2. Main visual concept and core curiosity gap
-3. Main subject and explicit identity-preservation instruction from reference image
-4. Expression, pose, and action
-5. Camera angle, shot, crop, placement, and subject scale
-6. Supporting objects and their positions
-7. Background/environment with clean separation
-8. Lighting, color separation, and visual hierarchy
-9. Mobile-size readability requirements
-10. Text instruction (exact required phrase in quotation marks, or "no text, clean visual only")
-11. Specific negative constraints (no movie-poster styling, no glossy AI skin, no random floating particles, no extra clutter, no unreadable text, no distorted anatomy)
-12. 16:9 YouTube thumbnail aspect ratio (--ar 16:9)
+REQUIRED ACTIONABLE DESIGN REVISION PLAN (revisionPlan):
+Instead of abstract AI image prompts, you MUST generate a concrete, pinpoint, layer-by-layer visual overhaul checklist ('revisionPlan') for the creator to execute in Photoshop, Canva, or their design editor.
+Carefully inspect the original uploaded thumbnail image across 5 critical dimensions:
+1. OCR TEXT & COPYWRITING:
+   - What exact text/words are visible in the thumbnail?
+   - If NO text exists: Determine whether adding a punchy 1-3 word high-impact text hook (e.g. in ALL CAPS, bold sans-serif, high contrast with dark stroke) in the top-left or center will immediately clarify the premise on mobile feeds. Provide the exact recommended phrase, placement, and visual style under 'addDirectives'.
+   - If text IS present: Check if it redundantly repeats the video title. If redundant, instruct to remove or replace with a curiosity-inducing hook. Check font legibility on small screens.
+2. YOUTUBE BOTTOM-RIGHT TIMESTAMP DEAD ZONE:
+   - The YouTube mobile & desktop player overlays a duration timestamp badge (e.g., '12:48') over the BOTTOM-RIGHT CORNER.
+   - Detect if any human face, crucial text, or key storytelling detail is positioned in the bottom-right 20% area. If so, immediately issue a 'removeDirectives' or 'adjustDirectives' to move or clear that corner!
+3. BACKGROUND CLUTTER & COMPETING NOISE:
+   - Detect distracting background noise, unnecessary extra people, competing colors, or messy textures. Issue specific 'removeDirectives' to delete, blur, or desaturate background elements so the primary subject pops.
+4. FACIAL EXPRESSION & EMOTIONAL INTENSITY:
+   - Is the facial expression authentic, heightened, and relevant to the video stakes? If neutral, flat, or mismatched, issue an 'adjustDirectives' detailing the exact emotional expression to composite or capture.
+5. LIGHTING, CONTRAST & OUTLINE ENHANCEMENTS:
+   - Issue 'addDirectives' or 'adjustDirectives' for directional rim lighting, drop shadow behind text, or subtle subject contouring to prevent mobile camouflage.
+
+Format this into 'revisionPlan' with:
+- addDirectives: concrete list of things to ADD (targetElement, instruction, suggestedText, placement, impactReason)
+- removeDirectives: concrete list of things to REMOVE/DELETE (targetElement, instruction, placement, impactReason)
+- adjustDirectives: concrete list of things to ADJUST/MODIFY (targetElement, instruction, placement, impactReason)
+- executiveSummary: a crisp, direct 1-sentence design overhaul instruction.
 
 INTERNAL QUALITY GATE:
 Before returning, verify internally:
@@ -1241,7 +1249,7 @@ Before returning, verify internally:
 - Is there one unmistakable focal point readable at small mobile size?
 - Does it create curiosity instead of explaining everything?
 - Does the composition fit this specific video category?
-- Does it avoid generic movie posters and AI buzzword cliches?
+- Are the revision directives immediately actionable in graphic design tools (Canva/Photoshop)?
 
 LANGUAGE: All output must be in clear, professional ENGLISH.`;
 
@@ -1259,17 +1267,21 @@ Category / Niche: "${category || 'General'}"`;
           data: parsedImage.data,
         },
       });
-      userPrompt += `\n\nAnalyze the uploaded YouTube thumbnail image with defensible design heuristics:
-1. Identify visible subjects, faces, emotions, background, and text (if any).
-2. Cross-reference with the title/topic as a complementary pair (recognize representative moments and complementary storytelling; do not require every number or detail to be literally depicted).
-3. If genuine contradiction or unrelated topic, classify accurately.
-4. Score the 5 categories (visual impact 20%, readability 15% - allow N/A for text-free, curiosity 20%, clarity 15%, title alignment 30%).
-5. Provide grounded viewer attention assessment (estimated visual emphasis order, glance impression, Gestalt separation).
-6. Provide up to 3 prioritized improvements with observations, actions, reasons, and tradeoffs.
-7. Generate an alternative concept framed as an untested hypothesis for A/B testing with tradeoffs.
-8. Generate a polished, directly usable 16:9 YouTube thumbnail image-generation prompt ('aiImagePrompt') using the intelligent thumbnail reasoning pipeline.`;
+      userPrompt += `\n\nDeeply inspect the uploaded YouTube thumbnail image at pixel and composition level:
+1. Exact Text (OCR) Inspection:
+   - Identify if any text overlay exists. If NO text exists, recommend adding a punchy 2-4 word hook in addDirectives with suggestedText, high-contrast colors, and placement.
+   - If text DOES exist, check readability on mobile (150px) and whether it needlessly repeats the title word-for-word. If bloated or repetitive, suggest trimming/removing in removeDirectives.
+2. YouTube Timestamp Dead Zone (Bottom-Right Corner):
+   - Check the bottom-right corner (where YouTube displays the duration badge like "14:28"). If faces, text, or crucial storytelling details are located in this area, explicitly flag them in removeDirectives to clear or move away.
+3. Focal Subject, Faces & Hierarchy:
+   - Assess main subject scale (recommend scaling up to 40-50% in adjustDirectives if too small).
+   - Evaluate emotional intensity in facial expressions and gaze direction.
+4. Comprehensive Revision Directives ('revisionPlan'):
+   - Provide concrete, layer-by-layer instructions: exactly what to ADD (addDirectives: text hooks, rim lights, arrows, badges), what to REMOVE (removeDirectives: background clutter, dead-zone elements, redundant text), and what to ADJUST (adjustDirectives: subject scale, expression intensity, color contrast) for editing in graphic tools like Photoshop or Canva.
+5. Score the 5 categories (visual impact 20%, readability 15%, curiosity 20%, clarity 15%, title alignment 30%).
+6. Provide up to 3 prioritized improvements and A/B test hypothesis.`;
     } else {
-      userPrompt += `\n\nNo thumbnail image was uploaded. Based on the video title and topic, provide design guidelines, potential pitfalls of common concepts, an A/B test hypothesis, and an intelligent AI thumbnail prompt ('aiImagePrompt') using the thumbnail reasoning pipeline.`;
+      userPrompt += `\n\nNo thumbnail image was uploaded. Based on the video title and topic, provide design guidelines, a comprehensive revision plan ('revisionPlan' with addDirectives, removeDirectives, adjustDirectives), an A/B test hypothesis, and category-specific best practices.`;
     }
 
     parts.push({ text: userPrompt });
@@ -1570,9 +1582,63 @@ Category / Niche: "${category || 'General'}"`;
               },
               required: ['alternativeTitle', 'thumbnailConcept', 'hypothesisAnalysis', 'expectedImpact'],
             },
+            revisionPlan: {
+              type: Type.OBJECT,
+              description: 'Actionable layer-by-layer modification directives: exactly what to ADD, what to REMOVE, and what to ADJUST on this specific thumbnail image',
+              properties: {
+                executiveSummary: {
+                  type: Type.STRING,
+                  description: 'Direct 1-sentence design overhaul directive for the creator in English',
+                },
+                addDirectives: {
+                  type: Type.ARRAY,
+                  description: 'List of specific elements to ADD (e.g. 1-3 word high-impact text hook, contrast border, badge, arrow, rim lighting)',
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      targetElement: { type: Type.STRING, description: 'Target element category (e.g. Text Hook, Focal Badge, Rim Glow)' },
+                      instruction: { type: Type.STRING, description: 'Precise instruction on what to add and how it should look' },
+                      suggestedText: { type: Type.STRING, description: 'Exact 1-3 word text hook if recommending text overlay, or empty string' },
+                      placement: { type: Type.STRING, description: 'Placement on canvas (e.g. Top-Left, Center, Behind Subject)' },
+                      impactReason: { type: Type.STRING, description: 'Why this addition increases mobile click-through rate' },
+                    },
+                    required: ['targetElement', 'instruction', 'placement', 'impactReason'],
+                  },
+                },
+                removeDirectives: {
+                  type: Type.ARRAY,
+                  description: 'List of specific elements to REMOVE (e.g. background clutter, redundant title text, objects in bottom-right YouTube timestamp dead zone)',
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      targetElement: { type: Type.STRING, description: 'Element to delete or clean up' },
+                      instruction: { type: Type.STRING, description: 'Precise instruction on what to remove or clear' },
+                      placement: { type: Type.STRING, description: 'Canvas location of the element' },
+                      impactReason: { type: Type.STRING, description: 'Why removing this improves focus and declutters' },
+                    },
+                    required: ['targetElement', 'instruction', 'placement', 'impactReason'],
+                  },
+                },
+                adjustDirectives: {
+                  type: Type.ARRAY,
+                  description: 'List of specific elements to ADJUST / MODIFY (e.g. facial expression intensity, subject scale, color saturation, font boldness)',
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      targetElement: { type: Type.STRING, description: 'Element to tweak' },
+                      instruction: { type: Type.STRING, description: 'Precise adjustment instruction' },
+                      placement: { type: Type.STRING, description: 'Canvas location' },
+                      impactReason: { type: Type.STRING, description: 'Why this adjustment sharpens the visual hierarchy' },
+                    },
+                    required: ['targetElement', 'instruction', 'placement', 'impactReason'],
+                  },
+                },
+              },
+              required: ['executiveSummary', 'addDirectives', 'removeDirectives', 'adjustDirectives'],
+            },
             aiImagePrompt: {
               type: Type.STRING,
-              description: 'Polished, directly usable 16:9 image-generation prompt following the 8-stage intelligent thumbnail reasoning pipeline (connection to video promise, category-specific composition, identity preservation, uncluttered mobile-readable hierarchy, curiosity gap, explicit text or no-text instruction, concrete negative constraints, and --ar 16:9). No generic buzzwords.',
+              description: 'Optional legacy prompt field for backward compatibility.',
             },
             perceptionAnalysis: {
               type: Type.OBJECT,
@@ -1663,7 +1729,7 @@ Category / Niche: "${category || 'General'}"`;
             'suggestedABTestTitle',
             'suggestedABTestThumbnailConcept',
             'abTestDetails',
-            'aiImagePrompt',
+            'revisionPlan',
             'perceptionAnalysis',
             'structuredExtraction',
             'contradictions',
@@ -1972,36 +2038,123 @@ Category / Niche: "${category || 'General'}"`;
       }
     }
 
-    // Generate prompt directly driven by the diagnostic analysis results ("kapağın analizine göre")
-    let pipelinePrompt = '';
-    try {
-      pipelinePrompt = await executeMultiStageThumbnailPromptPipeline(ai, {
-        videoTitle,
-        videoTopic,
-        videoContext,
-        targetAudience,
-        category,
-        parsedImage,
-        diagnosticWeaknesses: parsedData.weaknesses,
-        diagnosticImprovements: parsedData.prioritizedImprovements,
-        abTestHypothesis: parsedData.abTestDetails?.hypothesisAnalysis,
-        diagnosticScores: {
-          visualImpact,
-          readability,
-          curiosity,
-          clarity,
-          titleThumbnailAlignment,
-        },
-      });
-    } catch (err: any) {
-      console.warn('[handleAnalyzeThumbnailRequest] Analysis-driven prompt pipeline warning:', err?.message);
+    // Actionable Design Revision Plan (Add • Remove • Adjust)
+    const ocrList = Array.isArray(parsedData.structuredExtraction?.ocrText)
+      ? parsedData.structuredExtraction.ocrText.filter((t: string) => t && t.trim().length > 0)
+      : [];
+    const hasText = ocrList.length > 0;
+
+    let revisionPlan = parsedData.revisionPlan;
+    if (!revisionPlan || typeof revisionPlan !== 'object') {
+      revisionPlan = {
+        executiveSummary: 'Prioritize a high-contrast focal hook, clear the bottom-right timestamp zone, and enhance mobile readability.',
+        addDirectives: [],
+        removeDirectives: [],
+        adjustDirectives: [],
+      };
     }
 
-    if (pipelinePrompt && pipelinePrompt.trim().length > 30) {
-      parsedData.aiImagePrompt = pipelinePrompt.trim();
-    } else if (parsedData.aiImagePrompt && typeof parsedData.aiImagePrompt === 'string') {
-      parsedData.aiImagePrompt = sanitizeString(parsedData.aiImagePrompt, 3000);
+    if (!Array.isArray(revisionPlan.addDirectives)) revisionPlan.addDirectives = [];
+    if (!Array.isArray(revisionPlan.removeDirectives)) revisionPlan.removeDirectives = [];
+    if (!Array.isArray(revisionPlan.adjustDirectives)) revisionPlan.adjustDirectives = [];
+
+    // Ensure addDirectives has concrete entries
+    if (revisionPlan.addDirectives.length === 0) {
+      if (!hasText) {
+        const candidateWords = videoTitle.split(/\s+/).slice(0, 3).join(' ').toUpperCase();
+        revisionPlan.addDirectives.push({
+          targetElement: 'High-Impact Text Hook',
+          instruction: `Add a bold, 2-3 word high-contrast text hook in all-caps (e.g. "${candidateWords || 'WATCH THIS'}"). Use thick sans-serif typography with a dark drop shadow or stroke.`,
+          suggestedText: candidateWords || 'WATCH THIS',
+          placement: 'Top-Left or Upper-Center',
+          impactReason: 'Establishes instant video context in under 0.5 seconds on mobile feeds without requiring viewers to read the full title.',
+        });
+      }
+      revisionPlan.addDirectives.push({
+        targetElement: 'Directional Lighting & Edge Separation',
+        instruction: 'Add a subtle rim light or high-luminance contour stroke around the primary subject silhouette.',
+        suggestedText: '',
+        placement: 'Behind Main Subject Outline',
+        impactReason: 'Prevents the subject from blending into dark or complex background layers at small mobile feed scales.',
+      });
     }
+
+    // Ensure removeDirectives has concrete entries (including YouTube bottom-right dead zone)
+    if (revisionPlan.removeDirectives.length === 0) {
+      revisionPlan.removeDirectives.push({
+        targetElement: 'YouTube Timestamp Dead Zone (Bottom-Right)',
+        instruction: 'Clear all faces, text, and critical storytelling details from the bottom-right 20% corner of the canvas.',
+        placement: 'Bottom-Right Corner',
+        impactReason: 'The YouTube mobile and desktop video duration badge (e.g. "12:48") will completely obscure any content in this corner.',
+      });
+      if (clarity < 70) {
+        revisionPlan.removeDirectives.push({
+          targetElement: 'Background Noise & Clutter',
+          instruction: 'Delete or heavily blur competing background elements and random decorative objects.',
+          placement: 'Background Layer',
+          impactReason: 'Frees up cognitive bandwidth so the viewer’s eye locks directly onto the main focal subject.',
+        });
+      }
+    } else {
+      const hasDeadZoneNotice = revisionPlan.removeDirectives.some((d: any) =>
+        (d.placement || d.instruction || d.targetElement || '').toLowerCase().includes('bottom-right') ||
+        (d.placement || d.instruction || d.targetElement || '').toLowerCase().includes('timestamp')
+      );
+      if (!hasDeadZoneNotice) {
+        revisionPlan.removeDirectives.push({
+          targetElement: 'YouTube Timestamp Dead Zone',
+          instruction: 'Keep the bottom-right corner completely free of essential faces, text, or props.',
+          placement: 'Bottom-Right Corner',
+          impactReason: 'YouTube video duration badge covers this area across all mobile and desktop devices.',
+        });
+      }
+    }
+
+    // Ensure adjustDirectives has concrete entries
+    if (revisionPlan.adjustDirectives.length === 0) {
+      revisionPlan.adjustDirectives.push({
+        targetElement: 'Subject Scale & Focal Dominance',
+        instruction: 'Scale the primary subject or face to occupy 40-50% of the total canvas height.',
+        placement: 'Canvas Center / Rule of Thirds',
+        impactReason: 'Guarantees the core subject remains immediately recognizable even on a 150px mobile screen preview.',
+      });
+      if (curiosity < 75) {
+        revisionPlan.adjustDirectives.push({
+          targetElement: 'Facial Expression & Emotional Tension',
+          instruction: 'Heighten the subject’s expression of surprise, intense focus, or shock, and direct gaze toward the focal hook.',
+          placement: 'Subject Face',
+          impactReason: 'Human viewers reflexively track eye gaze and heightened emotional expressions.',
+        });
+      }
+    }
+
+    // Sanitize string fields
+    revisionPlan.executiveSummary = sanitizeString(
+      revisionPlan.executiveSummary || 'Execute high-impact text placement, clear the bottom-right corner, and increase subject-background luminance contrast.',
+      400
+    );
+    revisionPlan.addDirectives = revisionPlan.addDirectives.slice(0, 4).map((d: any) => ({
+      targetElement: sanitizeString(d.targetElement || 'Visual Hook', 100),
+      instruction: sanitizeString(d.instruction || 'Add contrast element', 300),
+      suggestedText: d.suggestedText ? sanitizeString(d.suggestedText, 50) : '',
+      placement: sanitizeString(d.placement || 'Canvas Upper Area', 100),
+      impactReason: sanitizeString(d.impactReason || 'Improves glance stopping power', 250),
+    }));
+    revisionPlan.removeDirectives = revisionPlan.removeDirectives.slice(0, 4).map((d: any) => ({
+      targetElement: sanitizeString(d.targetElement || 'Distracting Element', 100),
+      instruction: sanitizeString(d.instruction || 'Remove background clutter', 300),
+      placement: sanitizeString(d.placement || 'Background / Bottom-Right', 100),
+      impactReason: sanitizeString(d.impactReason || 'Reduces visual friction', 250),
+    }));
+    revisionPlan.adjustDirectives = revisionPlan.adjustDirectives.slice(0, 4).map((d: any) => ({
+      targetElement: sanitizeString(d.targetElement || 'Composition Setting', 100),
+      instruction: sanitizeString(d.instruction || 'Adjust scale and contrast', 300),
+      placement: sanitizeString(d.placement || 'Main Subject Layer', 100),
+      impactReason: sanitizeString(d.impactReason || 'Sharpens focal hierarchy', 250),
+    }));
+
+    parsedData.revisionPlan = revisionPlan;
+
     if (videoContext) {
       parsedData.videoContext = videoContext;
     }

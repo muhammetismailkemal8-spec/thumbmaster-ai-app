@@ -358,7 +358,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
                     AI-powered thumbnail generation from scratch is currently in <strong>Closed Beta</strong> and accessible to invited testers only.
                   </p>
                   <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                    You can upload your existing YouTube thumbnail to run full CTR diagnostic audits and generate high-performance <strong>elevated AI prompts</strong> right now.
+                    You can upload your existing YouTube thumbnail to run full CTR diagnostic audits and get actionable <strong>ADD, REMOVE & ADJUST revision directives</strong> right now.
                   </p>
                 </div>
               </div>

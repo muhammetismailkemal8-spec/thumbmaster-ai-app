@@ -3,7 +3,7 @@ import { AnalysisResult } from '../types';
 import { CheckCircle2, AlertTriangle, Lightbulb, Eye, Flame, Award, Smartphone, Type as TypeIcon, Sparkles, Wand2, Copy, Check, Brain } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { EvolutionaryPsychologyAudit } from './EvolutionaryPsychologyAudit';
-import { buildThumbnailPrompt } from '../utils/thumbnailPrompt';
+import { ThumbnailRevisionPlanSection } from './ThumbnailRevisionPlanSection';
 
 export interface AnalysisOverviewBannerProps {
   data: AnalysisResult;
@@ -112,15 +112,6 @@ export const AnalysisReportView: React.FC<AnalysisReportViewProps> = ({
   showOverviewBanner = true,
 }) => {
   const { t } = useLanguage();
-  const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
-
-  const handleCopyPrompt = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedPrompt(true);
-    setTimeout(() => setCopiedPrompt(false), 2000);
-  };
-
-  const promptText = buildThumbnailPrompt(data);
 
   const perceptionData = data.perceptionAnalysis || {
     primitiveBrainScore: Math.round(
@@ -710,7 +701,7 @@ export const AnalysisReportView: React.FC<AnalysisReportViewProps> = ({
 
       {/* Strengths & Weaknesses side by side */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Güçlü Yanlar */}
+        {/* Strengths */}
         <div className="bg-slate-900/90 rounded-2xl border border-emerald-500/20 p-6 space-y-4">
           <h3 className="text-sm font-bold text-emerald-400 flex items-center space-x-2 border-b border-slate-800 pb-3">
             <CheckCircle2 className="w-5 h-5" />
@@ -726,7 +717,7 @@ export const AnalysisReportView: React.FC<AnalysisReportViewProps> = ({
           </ul>
         </div>
 
-        {/* Zayıf Kısımlar / CTR Riskleri */}
+        {/* Weaknesses / CTR Risks */}
         <div className="bg-slate-900/90 rounded-2xl border border-rose-500/20 p-6 space-y-4">
           <h3 className="text-sm font-bold text-rose-400 flex items-center space-x-2 border-b border-slate-800 pb-3">
             <AlertTriangle className="w-5 h-5" />
@@ -892,7 +883,7 @@ export const AnalysisReportView: React.FC<AnalysisReportViewProps> = ({
             </div>
           )}
 
-          {/* Alternatif Başlık */}
+          {/* Alternative Title */}
           <div className="bg-slate-900/90 p-5 rounded-xl border border-slate-800 space-y-2 relative z-10">
             <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center space-x-2">
               <span>{t.altTitleLabel}</span>
@@ -902,7 +893,7 @@ export const AnalysisReportView: React.FC<AnalysisReportViewProps> = ({
             </p>
           </div>
 
-          {/* Alternatif Kapak Konsepti */}
+          {/* Alternative Thumbnail Concept */}
           <div className="bg-slate-900/90 p-5 rounded-xl border border-slate-800 space-y-4 relative z-10">
             <h3 className="text-xs font-bold uppercase tracking-wider text-rose-400 flex items-center space-x-2">
               <span>{t.altConceptLabel}</span>
@@ -1057,60 +1048,8 @@ export const AnalysisReportView: React.FC<AnalysisReportViewProps> = ({
         </div>
       )}
 
-      {/* 🤖 AI IMAGE GENERATION PROMPT SECTION */}
-      <div className="bg-slate-900/90 rounded-2xl border border-rose-500/30 p-6 sm:p-8 space-y-4 shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-rose-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4 relative z-10">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
-              <Wand2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-white flex items-center space-x-2">
-                <span>{t.aiPromptCardTitle}</span>
-              </h2>
-              <p className="text-xs text-rose-300/90 font-medium">
-                {t.aiPromptCardBadge}
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => handleCopyPrompt(promptText)}
-            className="px-4 py-2 bg-gradient-to-r from-rose-600 to-amber-500 hover:from-rose-500 hover:to-amber-400 text-white rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer shadow-md"
-          >
-            {copiedPrompt ? (
-              <>
-                <Check className="w-4 h-4 text-white" />
-                <span>{t.copiedText}</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-4 h-4" />
-                <span>{t.copyPromptBtn}</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        <p className="text-xs text-slate-300 leading-relaxed relative z-10">
-          {t.aiPromptCardSub}
-        </p>
-
-        <div className="bg-slate-950 p-4 sm:p-5 rounded-xl border border-slate-800/90 font-mono text-xs text-slate-200 leading-relaxed break-words selection:bg-rose-500 selection:text-white relative z-10 shadow-inner">
-          {promptText}
-        </div>
-
-        <div className="flex flex-wrap gap-2 text-[10px] font-mono text-slate-400 relative z-10">
-          <span className="bg-slate-950 px-2.5 py-1 rounded-md border border-slate-800 text-rose-300 font-bold">--ar 16:9</span>
-          <span className="bg-slate-950 px-2.5 py-1 rounded-md border border-slate-800">Single Dominant Focal Point</span>
-          <span className="bg-slate-950 px-2.5 py-1 rounded-md border border-slate-800">Mobile Feed Optimized</span>
-          <span className="bg-slate-950 px-2.5 py-1 rounded-md border border-slate-800">Identity Preserved</span>
-          <span className="bg-slate-950 px-2.5 py-1 rounded-md border border-slate-800">High Silhouette Separation</span>
-          <span className="bg-slate-950 px-2.5 py-1 rounded-md border border-slate-800">Curiosity Gap</span>
-        </div>
-      </div>
+      {/* 🛠️ THUMBNAIL REVISION DIRECTIVES & ACTION CHECKLIST SECTION */}
+      <ThumbnailRevisionPlanSection data={data} uploadedImage={data.uploadedImage} />
     </div>
   );
 };

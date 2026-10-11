@@ -27,7 +27,7 @@ export const IdeaStrategyView: React.FC = () => {
 
       {/* Grid: Weaknesses & Improvements */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Zayıf Kısımlar (Risks) */}
+        {/* Risks & Weaknesses */}
         <div className="bg-slate-900/80 rounded-2xl border border-rose-500/30 p-6 space-y-6 backdrop-blur-sm">
           <div className="flex items-center space-x-3 border-b border-slate-800 pb-4">
             <div className="w-10 h-10 rounded-xl bg-rose-500/20 flex items-center justify-center text-rose-400">
@@ -60,7 +60,7 @@ export const IdeaStrategyView: React.FC = () => {
           </div>
         </div>
 
-        {/* Geliştirme Önerileri (Opportunities) */}
+        {/* Value-Adding Improvements (Opportunities) */}
         <div className="bg-slate-900/80 rounded-2xl border border-amber-500/30 p-6 space-y-6 backdrop-blur-sm">
           <div className="flex items-center space-x-3 border-b border-slate-800 pb-4">
             <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center text-amber-400">
