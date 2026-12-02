@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { adaptLegacyQaFindings, getAnalyzeQaFindings, validateQaFindings } from '../api/qa-findings.js';
+import { QA_CATEGORIES } from '../src/types.js';
 import { handleCors, validateAndParseBase64Image } from '../api/_lib.js';
+
+const fixturePng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bX0AAAAASUVORK5CYII=';
+let fixtureAddress = 0;
 
 function createResponse() {
   return {
@@ -48,9 +53,9 @@ test('CORS rejects a foreign origin', () => {
 });
 
 test('base64 image validation accepts supported images and rejects invalid input', () => {
-  assert.deepEqual(validateAndParseBase64Image('data:image/png;base64,aGVsbG8='), {
+  assert.deepEqual(validateAndParseBase64Image(`data:image/png;base64,${fixturePng}`), {
     mimeType: 'image/png',
-    data: 'aGVsbG8=',
+    data: fixturePng,
   });
   assert.equal(validateAndParseBase64Image('data:text/plain;base64,aGVsbG8='), null);
   assert.equal(validateAndParseBase64Image('not-an-image'), null);
@@ -870,3 +875,1177 @@ test('analysis-driven prompt generation: directly executes diagnostic improvemen
 
 
 
+
+async function analyzeModelReply(t: TestContext, reply: string, hasImage = true) {
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  const originalKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'test-key';
+  t.after(() => {
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalKey;
+  });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    candidates: [{ content: { parts: [{ text: reply }] } }],
+  }));
+  const res = createResponse();
+  await handleAnalyzeThumbnailRequest({
+    method: 'POST',
+    ip: `2001:db8::${(++fixtureAddress).toString(16)}`,
+    body: {
+      videoTitle: 'I found 10 fossils',
+      videoTopic: 'Field trip',
+      imageBase64: hasImage ? `data:image/png;base64,${fixturePng}` : undefined,
+    },
+  }, res);
+  return { status: res.statusCode, body: res.body as any };
+}
+
+test('analysis characterizes a valid fenced model response and supplied revision', async (t) => {
+  const model = {
+    summary: 'A fossil fills the frame.',
+    visualImpact: 80,
+    structuredExtraction: { ocrText: ['FOSSILS'] },
+    revisionPlan: { addDirectives: [{ targetElement: 'Fossil', instruction: 'Light the fossil' }] },
+  };
+  const { status, body } = await analyzeModelReply(t, '\`\`\`json\n' + JSON.stringify(model) + '\n\`\`\`');
+  assert.equal(status, 200);
+  assert.equal(body.data.summary, model.summary);
+  assert.equal(body.data.visualImpact, 80);
+  assert.equal(body.data.revisionPlan.addDirectives[0].instruction, 'Light the fossil');
+});
+
+test('analysis characterizes a minimal model response', async (t) => {
+  const { status, body } = await analyzeModelReply(t, '{}');
+  assert.equal(status, 200);
+  assert.equal(body.data.overallCtrScore, 69);
+  assert.equal(body.data.revisionPlan.adjustDirectives[0].targetElement, 'Subject Scale & Focal Dominance');
+});
+
+test('analysis characterizes score capping for a model contradiction', async (t) => {
+  const model = {
+    titleThumbnailAlignment: 95,
+    structuredExtraction: {
+      ocrText: ['20 FOSSILS'],
+      numbersAndQuantities: { titleNumbers: ['10'], thumbnailNumbers: ['20'], hasConflict: true },
+    },
+  };
+  const { status, body } = await analyzeModelReply(t, JSON.stringify(model));
+  assert.equal(status, 200);
+  assert.equal(body.data.overallCtrScore, 40);
+  assert.equal(body.data.contradictions[0].type, 'numeric_conflict');
+});
+
+test('analysis leaves the text hook optional for a textless thumbnail', async (t) => {
+  const { status, body } = await analyzeModelReply(t, '{"structuredExtraction":{"ocrText":[]}}');
+  assert.equal(status, 200);
+  assert.equal(body.data.revisionPlan.addDirectives[0].targetElement, 'Directional Lighting & Edge Separation');
+  assert.equal(body.data.revisionPlan.addDirectives[0].suggestedText, '');
+});
+
+test('analysis returns 502 for malformed JSON and logs only a fixed message', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const raw = '{ broken model response';
+  const { status, body } = await analyzeModelReply(t, raw);
+  assert.equal(status, 502);
+  assert.deepEqual(body, {
+    success: false,
+    error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
+  });
+  assert.equal(log.mock.calls.length, 1);
+  assert.deepEqual(log.mock.calls[0].arguments, ['Rejected invalid model response in analyze-thumbnail.']);
+});
+
+const numericContradiction = {
+  type: 'numeric_conflict',
+  severity: 'critical',
+  description: 'The title says 10 and the thumbnail shows 20.',
+  titleValue: '10',
+  thumbnailValue: '20',
+  confidence: 'high',
+};
+
+const numericExtraction = {
+  ocrText: ['20 FOSSILS'],
+  numbersAndQuantities: { titleNumbers: ['10'], thumbnailNumbers: ['20'], hasConflict: true },
+};
+
+test('QA reports a grounded contradiction without duplicating its scores', async (t) => {
+  const { status, body } = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: numericExtraction,
+  }));
+  assert.equal(status, 200);
+  const [finding] = body.data.qaFindings;
+  assert.ok(validateQaFindings(body.data.qaFindings));
+  assert.equal(finding.category, 'numeric_conflict');
+  assert.equal(finding.severity, 'critical');
+  assert.deepEqual(finding.evidence, [
+    { source: 'thumbnail', provenance: 'ai_inferred', value: '20' },
+    { source: 'title', provenance: 'ai_inferred', value: '10' },
+  ]);
+  assert.equal('overallCtrScore' in finding, false);
+  assert.equal('completed' in finding, false);
+});
+
+test('QA does not turn textlessness into a finding', async (t) => {
+  const { body } = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: { ocrText: [] },
+    contradictions: [{
+      ...numericContradiction, type: 'language_mismatch', titleValue: 'English', thumbnailValue: 'French',
+    }],
+  }));
+  assert.equal(body.data.revisionPlan.addDirectives[0].targetElement, 'Directional Lighting & Edge Separation');
+  assert.deepEqual(body.data.qaFindings, []);
+});
+
+test('QA excludes general fallbacks, fixed overlays and unsupported commentary', async (t) => {
+  const { body } = await analyzeModelReply(t, JSON.stringify({
+    weaknesses: ['The layout may be busy.'],
+    structuredExtraction: { brands: { hasConflict: true } },
+    revisionPlan: {
+      addDirectives: [{ targetElement: 'Duration Badge', instruction: 'Add a timestamp' }],
+      removeDirectives: [{ targetElement: 'Duration Badge', instruction: 'Clear the timestamp' }],
+    },
+  }));
+  assert.ok(body.data.revisionPlan.adjustDirectives.length > 0);
+  assert.ok(body.data.contradictions.length > 0);
+  assert.deepEqual(body.data.qaFindings, []);
+});
+
+test('QA deduplicates repeated comparisons and merges distinct directive evidence', () => {
+  const findings = adaptLegacyQaFindings({
+    hasImage: true,
+    structuredExtraction: numericExtraction,
+    contradictions: [numericContradiction, { ...numericContradiction, severity: 'minor' }],
+    revisionPlan: {
+      addDirectives: [
+        { targetElement: 'Arrow', instruction: 'Add an arrow to the fossil' },
+        { targetElement: 'Arrow', instruction: 'Add an arrow to the fossil' },
+        { targetElement: ' arrow ', instruction: 'Draw a yellow arrow' },
+      ],
+      removeDirectives: [{ targetElement: 'ARROW', instruction: 'Delete the arrow' }],
+    },
+  });
+  assert.equal(findings.length, 2);
+  const numeric = findings.find(finding => finding.category === 'numeric_conflict');
+  const directive = findings.find(finding => finding.category === 'directive_conflict');
+  assert.equal(numeric?.severity, 'critical');
+  assert.equal(numeric?.evidence.length, 2);
+  assert.equal(directive?.evidence.length, 3);
+});
+
+test('QA flags removal paired with adding or adjusting the same target', () => {
+  const findings = adaptLegacyQaFindings({
+    hasImage: true,
+    revisionPlan: {
+      addDirectives: [{ targetElement: 'Arrow', instruction: 'Add a yellow arrow' }],
+      adjustDirectives: [
+        { targetElement: 'Arrow', instruction: 'Scale the arrow' },
+        { targetElement: 'Border', instruction: 'Thin the border' },
+      ],
+      removeDirectives: [{ targetElement: ' border ', instruction: 'Remove the border' }],
+    },
+  });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].category, 'directive_conflict');
+  assert.match(findings[0].description, /Border/i);
+  assert.deepEqual(findings[0].evidence.map(item => item.value), [
+    'ADJUST: Thin the border', 'REMOVE: Remove the border',
+  ]);
+});
+
+test('QA requires sufficient confidence and both sides of a comparison', () => {
+  assert.deepEqual(adaptLegacyQaFindings({
+    hasImage: true,
+    contradictions: [
+      { ...numericContradiction, confidence: 'low' },
+      { ...numericContradiction, thumbnailValue: ' ' },
+      { ...numericContradiction, titleValue: '20' },
+    ],
+  }), []);
+  const [valid] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  assert.equal(validateQaFindings([{ ...valid, evidence: [valid.evidence[0]] }]), false);
+  assert.equal(validateQaFindings([{ ...valid, confidence: 'low' }]), false);
+});
+
+test('QA validates image-relative coordinates and evidence source', () => {
+  const [valid] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  const region = { kind: 'estimated', x: 0.25, y: 0.25, width: 0.75, height: 0.75 };
+  const withRegion = (candidate: unknown, source = 'thumbnail') => [{
+    ...valid,
+    evidence: valid.evidence.map(item => item.source === source ? { ...item, region: candidate } : item),
+  }];
+  assert.equal(validateQaFindings(withRegion(region)), true);
+  for (const invalid of [
+    { ...region, x: -0.1 }, { ...region, width: 0 }, { ...region, height: Infinity },
+    { ...region, x: NaN }, { ...region, width: 0.8 }, { ...region, y: '0.25' },
+  ]) assert.equal(validateQaFindings(withRegion(invalid)), false);
+  assert.equal(validateQaFindings(withRegion(region, 'title')), false);
+});
+
+test('QA accepts only categories from the controlled category source', () => {
+  const [valid] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  assert.ok(QA_CATEGORIES.includes(valid.category));
+  assert.equal(validateQaFindings([{ ...valid, category: 'invented_category' }]), false);
+  assert.deepEqual(adaptLegacyQaFindings({
+    hasImage: true, contradictions: [{ ...numericContradiction, type: 'invented_category' }],
+  }), []);
+});
+
+test('QA rejects duplicate IDs and fingerprints', () => {
+  const [valid] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  assert.equal(validateQaFindings([valid, { ...valid, fingerprint: 'other' }]), false);
+  assert.equal(validateQaFindings([valid, { ...valid, id: 'other' }]), false);
+});
+
+test('QA fingerprints are stable across ordering, casing, whitespace and rewording', () => {
+  const brand = {
+    ...numericContradiction, type: 'brand_conflict', titleValue: 'Sony', thumbnailValue: 'Canon',
+  };
+  const first = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction, brand] });
+  const second = adaptLegacyQaFindings({
+    hasImage: true,
+    contradictions: [{ ...brand, titleValue: ' SONY ', thumbnailValue: 'canon' }, {
+      ...numericContradiction, description: 'Mismatched count.', severity: 'major',
+    }],
+  });
+  assert.equal(first.length, 2);
+  assert.deepEqual(first.map(({ id, fingerprint }) => ({ id, fingerprint })),
+    second.map(({ id, fingerprint }) => ({ id, fingerprint })));
+});
+
+test('QA preserves legacy data and leaves the adapter input intact', async (t) => {
+  const model = { contradictions: [numericContradiction], structuredExtraction: numericExtraction };
+  const before = structuredClone(model);
+  adaptLegacyQaFindings({ ...model, hasImage: true });
+  assert.deepEqual(model, before);
+
+  const withImage = await analyzeModelReply(t, JSON.stringify(model));
+  const withoutImage = await analyzeModelReply(t, JSON.stringify(model), false);
+  assert.equal(withImage.status, 200);
+  assert.equal(withoutImage.status, 200);
+  const { qaFindings, ...legacy } = withImage.body.data;
+  const { qaFindings: absent, ...legacyWithoutImage } = withoutImage.body.data;
+  assert.equal(qaFindings.length, 1);
+  assert.deepEqual(absent, []);
+  assert.deepEqual(legacy, legacyWithoutImage);
+});
+
+test('QA logs adapter failures and returns an empty array', (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const failure = new Error('Adapter failure');
+  const input = { hasImage: true, contradictions: [numericContradiction] };
+  assert.deepEqual(getAnalyzeQaFindings(input, () => { throw failure; }), []);
+  assert.deepEqual(getAnalyzeQaFindings(input, () => [{}] as never), []);
+  assert.equal(log.mock.calls.length, 2);
+  assert.deepEqual(log.mock.calls[0].arguments, ['Failed to adapt QA findings in analyze-thumbnail.']);
+});
+
+test('QA distinguishes rules over AI evidence from AI assessments and plan checks', () => {
+  const findings = adaptLegacyQaFindings({
+    hasImage: true,
+    structuredExtraction: {
+      ...numericExtraction,
+      brands: { titleBrands: ['Sony'], thumbnailBrands: ['Canon'], hasConflict: true },
+      productModels: { titleModels: ['A1'], thumbnailModels: ['R5'], hasConflict: true },
+    },
+    contradictions: [
+      numericContradiction,
+      { ...numericContradiction, type: 'topic_mismatch', titleValue: 'Fossils', thumbnailValue: 'Laptop' },
+    ],
+    revisionPlan: {
+      addDirectives: [{ targetElement: 'Arrow', instruction: 'Add an arrow' }],
+      removeDirectives: [{ targetElement: 'Arrow', instruction: 'Remove the arrow' }],
+    },
+  });
+  assert.equal(findings.length, 5);
+  for (const category of ['numeric_conflict', 'brand_conflict', 'model_conflict']) {
+    const finding = findings.find(item => item.category === category);
+    assert.equal(finding?.checkType, 'rule_on_ai_evidence');
+    assert.ok(finding.evidence.every(item => item.provenance === 'ai_inferred'));
+  }
+  assert.equal(findings.find(item => item.category === 'topic_mismatch')?.checkType, 'ai_assessment');
+  const directive = findings.find(item => item.category === 'directive_conflict');
+  assert.equal(directive?.checkType, 'revision_plan_rule');
+  assert.ok(directive.evidence.every(item => item.provenance === 'revision_plan'));
+  assert.equal(validateQaFindings([{ ...findings[0], checkType: 'objective' }]), false);
+});
+
+test('QA caps confidence on AI-inferred inputs and drops weak extractions', () => {
+  const input = { hasImage: true, contradictions: [numericContradiction] };
+  const [assessment] = adaptLegacyQaFindings(input);
+  assert.equal(assessment.checkType, 'ai_assessment');
+  assert.equal(assessment.confidence, 'medium');
+  const [rule] = adaptLegacyQaFindings({
+    ...input, structuredExtraction: { ...numericExtraction, confidenceLevel: 'high' },
+  });
+  assert.equal(rule.confidence, 'medium');
+  assert.equal(validateQaFindings([{ ...rule, confidence: 'high' }]), false);
+  assert.deepEqual(adaptLegacyQaFindings({
+    ...input, structuredExtraction: { ...numericExtraction, confidenceLevel: 'low' },
+  }), []);
+});
+
+test('QA rejects measured labels on AI evidence and estimated regions', () => {
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, structuredExtraction: numericExtraction });
+  const withRegion = (kind: string, provenance = 'ai_inferred') => [{
+    ...finding,
+    evidence: finding.evidence.map(item => item.source === 'thumbnail' ? {
+      ...item, provenance, region: { kind, x: 0, y: 0, width: 0.5, height: 0.5 },
+    } : item),
+  }];
+  assert.equal(validateQaFindings(withRegion('estimated')), true);
+  assert.equal(validateQaFindings(withRegion('measured')), false);
+  assert.equal(validateQaFindings(withRegion('estimated', 'measured')), false);
+  assert.ok(finding.evidence.every(item => item.region === undefined));
+});
+
+test('QA reliability labels preserve legacy contradiction confidence, scores and OCR', async (t) => {
+  const model = { structuredExtraction: numericExtraction, contradictions: [numericContradiction] };
+  const { status, body } = await analyzeModelReply(t, JSON.stringify(model));
+  assert.equal(status, 200);
+  assert.deepEqual(body.data.contradictions, model.contradictions);
+  assert.deepEqual(body.data.structuredExtraction, model.structuredExtraction);
+  assert.equal(body.data.overallCtrScore, 40);
+  assert.equal(body.data.titleThumbnailAlignment, 20);
+  assert.equal(body.data.qaFindings[0].confidence, 'medium');
+  assert.equal(body.data.qaFindings[0].checkType, 'rule_on_ai_evidence');
+});
+
+async function renderAnalysisReport(data: Partial<import('../src/types.js').AnalysisResult>) {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { LanguageProvider } = await import('../src/context/LanguageContext.js');
+  const { AnalysisReportView } = await import('../src/components/AnalysisReportView.js');
+  return renderToStaticMarkup(createElement(LanguageProvider, {
+    children: createElement(AnalysisReportView, {
+      data: {
+        overallCtrScore: 67,
+        ctrGrade: 'C',
+        summary: 'Example report',
+        strengths: [],
+        weaknesses: [],
+        actionableTips: [],
+        colorPsychologyAnalysis: '',
+        textOverlayFeedback: '',
+        faceExpressionFeedback: '',
+        mobileFeedVisibility: '',
+        suggestedABTestTitle: '',
+        suggestedABTestThumbnailConcept: '',
+        ...data,
+      },
+    }),
+  }));
+}
+
+function qaMarkup(markup: string) {
+  return markup.match(/<section aria-labelledby="qa-findings-title"[\s\S]*?<\/section>/)?.[0] ?? '';
+}
+
+test('QA UI gives empty reports a neutral state and preserves older findings', async () => {
+  for (const qaFindings of [undefined, []]) {
+    const markup = qaMarkup(await renderAnalysisReport({
+      qaFindings,
+      actionableTips: ['Generic fallback advice'],
+    }));
+    assert.match(markup, /No verified QA findings are available/);
+    assert.doesNotMatch(markup, /Passed|Critical|Generic fallback advice/i);
+  }
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  const older = {
+    ...finding,
+    checkType: undefined as never,
+    evidence: finding.evidence.map(item => ({ ...item, provenance: undefined as never })),
+  };
+  const olderMarkup = qaMarkup(await renderAnalysisReport({ qaFindings: [older] }));
+  assert.match(olderMarkup, /Reliability not recorded/);
+  assert.match(olderMarkup, /Evidence source not recorded/);
+  assert.doesNotMatch(olderMarkup, /Medium confidence|AI-inferred/);
+});
+
+test('QA UI orders Critical, Warning, Info and Passed and never infers a pass', async () => {
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  const markup = qaMarkup(await renderAnalysisReport({
+    qaFindings: [
+      { ...finding, id: 'minor', severity: 'minor', description: 'Minor observation' },
+      { ...finding, id: 'major', severity: 'major', description: 'Major observation' },
+      { ...finding, description: 'Critical observation' },
+    ],
+  }));
+  assert.deepEqual([...markup.matchAll(/<dt>([^<]+)<\/dt><dd[^>]*>(\d+)<\/dd>/g)].map(match => match.slice(1)), [
+    ['Critical', '1'], ['Warning', '1'], ['Info', '1'], ['Passed', '0'],
+  ]);
+  assert.deepEqual([...markup.matchAll(/>(Critical|Major|Minor) observation<\/p>/g)].map(match => match[1]), [
+    'Critical', 'Major', 'Minor',
+  ]);
+});
+
+test('QA UI labels the rule, model values, confidence and estimated region', async () => {
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, structuredExtraction: numericExtraction });
+  const markup = qaMarkup(await renderAnalysisReport({
+    qaFindings: [{
+      ...finding,
+      evidence: finding.evidence.map(evidence => evidence.source === 'thumbnail'
+        ? { ...evidence, region: { kind: 'estimated', x: 0.2, y: 0.2, width: 0.4, height: 0.4 } }
+        : evidence),
+    }],
+  }));
+  assert.match(markup, /Rule applied to AI-inferred values/);
+  assert.match(markup, /Medium confidence/);
+  assert.match(markup, /AI-inferred title value — 10/);
+  assert.match(markup, /AI-inferred thumbnail value \(estimated region\) — 20/);
+});
+
+test('QA UI keeps the legacy score and explanation inside a closed secondary section', async () => {
+  const markup = await renderAnalysisReport({ qaFindings: [] });
+  const secondary = markup.match(/<details([^>]*)><summary[^>]*>Legacy assessment<\/summary>[\s\S]*?<\/details>/);
+  assert.ok(secondary);
+  assert.doesNotMatch(secondary[1], /\bopen\b/);
+  assert.match(secondary[0], /67\/100/);
+  assert.match(secondary[0], /does not measure actual click-through rate/);
+  assert.ok(markup.indexOf('QA Findings') < secondary.index);
+  assert.doesNotMatch(markup.replace(secondary[0], ''), /67\/100/);
+});
+
+test('QA cover regions come from the selected finding and valid thumbnail evidence only', async () => {
+  const { getQaFindingRegions } = await import('../src/utils/qa-regions.js');
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, structuredExtraction: numericExtraction });
+  const firstRegion = { kind: 'estimated' as const, x: 0, y: 0.2, width: 0.3, height: 0.4 };
+  const lastRegion = { kind: 'estimated' as const, x: 0.75, y: 0.75, width: 0.25, height: 0.25 };
+  const evidence = { source: 'thumbnail' as const, provenance: 'ai_inferred' as const, value: '20' };
+  const first = { ...finding, evidence: [{ ...evidence, region: firstRegion }] };
+  const second = {
+    ...finding,
+    id: 'second',
+    evidence: [
+      { ...evidence, region: lastRegion },
+      { ...evidence, region: { ...lastRegion, width: 0.26 } },
+      { ...evidence, region: { ...lastRegion, x: -1 } },
+      { ...evidence, region: { ...lastRegion, height: Infinity } },
+      { ...evidence, source: 'title' as const, region: firstRegion },
+    ],
+  };
+  assert.deepEqual(getQaFindingRegions(first), [firstRegion]);
+  assert.deepEqual(getQaFindingRegions(second), [lastRegion]);
+  assert.deepEqual(getQaFindingRegions(finding), []);
+  assert.deepEqual(getQaFindingRegions(undefined), []);
+});
+
+test('QA cover markup preserves locationless findings without fabricating an overlay', async () => {
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  const markup = await renderAnalysisReport({ qaFindings: [finding], uploadedImage: '/sample.png' });
+  assert.match(markup, /aria-label="Select finding: The title says 10 and the thumbnail shows 20."/);
+  assert.match(markup, /aria-pressed="false" aria-controls="qa-cover-preview"/);
+  assert.match(markup, /Location not verified/);
+  assert.doesNotMatch(markup, /data-qa-region/);
+});
+
+const modelThumbnailRegion = { visibleValue: '20', x: 0.1, y: 0.2, width: 0.3, height: 0.4 };
+
+test('AI region is bound to its contradiction evidence and preserves the legacy API and finding ID', async (t) => {
+  const model = {
+    structuredExtraction: numericExtraction,
+    contradictions: [{ ...numericContradiction, thumbnailRegion: modelThumbnailRegion }],
+  };
+  const { status, body } = await analyzeModelReply(t, JSON.stringify(model));
+  assert.equal(status, 200);
+  assert.deepEqual(body.data.contradictions, [numericContradiction]);
+  assert.equal(body.data.overallCtrScore, 40);
+  const [original] = adaptLegacyQaFindings({ hasImage: true, structuredExtraction: numericExtraction });
+  const [finding] = body.data.qaFindings;
+  assert.equal(body.data.qaFindings.length, 1);
+  assert.equal(finding.id, original.id);
+  assert.equal(finding.confidence, 'medium');
+  assert.deepEqual(finding.evidence.find((evidence: { source: string }) => evidence.source === 'thumbnail').region,
+    { kind: 'estimated', x: 0.1, y: 0.2, width: 0.3, height: 0.4 });
+});
+
+test('AI region rejects bad bounds, unsupported evidence, and semantic or uncertain locations', () => {
+  const base = { hasImage: true, structuredExtraction: numericExtraction };
+  for (const contradiction of [
+    { ...numericContradiction, thumbnailRegion: { ...modelThumbnailRegion, x: 0.9 } },
+    { ...numericContradiction, thumbnailRegion: { ...modelThumbnailRegion, height: Infinity } },
+    { ...numericContradiction, thumbnailRegion: { ...modelThumbnailRegion, visibleValue: '10' } },
+    { ...numericContradiction, thumbnailValue: '30', thumbnailRegion: { ...modelThumbnailRegion, visibleValue: '30' } },
+    { ...numericContradiction, thumbnailRegion: modelThumbnailRegion, confidence: 'medium' },
+    { ...numericContradiction, thumbnailRegion: modelThumbnailRegion, type: 'topic_mismatch' },
+  ]) {
+    const findings = adaptLegacyQaFindings({ ...base, contradictions: [contradiction] });
+    assert.ok(findings.length > 0);
+    assert.ok(findings.every(finding => finding.evidence.every(evidence => !evidence.region)));
+  }
+  assert.deepEqual(adaptLegacyQaFindings({
+    ...base, hasImage: false, contradictions: [{ ...numericContradiction, thumbnailRegion: modelThumbnailRegion }],
+  }), []);
+});
+
+test('QA revision items exclude informational and unsupported outcomes, deduplicate and suppress conflicting edits', async () => {
+  const { getQaRevisionItems } = await import('../src/utils/qa-revisions.js');
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  const duplicate = { ...finding, id: 'dupe', severity: 'major' as const };
+  const [otherEdit] = adaptLegacyQaFindings({
+    hasImage: true, contradictions: [{ ...numericContradiction, titleValue: '30' }],
+  });
+  const ineligible = [
+    { ...finding, id: 'info', severity: 'minor' as const },
+    { ...finding, id: 'passed', severity: 'passed' as never },
+    { ...finding, id: 'no-change', category: 'NO_CHANGE' as never },
+    { ...finding, id: 'legacy', checkType: undefined as never },
+    { ...finding, id: 'directive', category: 'directive_conflict' as const, checkType: 'revision_plan_rule' as const },
+  ];
+  assert.deepEqual(getQaRevisionItems(ineligible), []);
+  assert.deepEqual(getQaRevisionItems([...ineligible, duplicate, finding]), [{
+    findingId: finding.id, severity: 'critical', thumbnailValue: '20', titleValue: '10',
+  }]);
+  assert.deepEqual(getQaRevisionItems([duplicate, finding, otherEdit]), []);
+});
+
+test('QA revision progress persists per analysis even if findings share IDs', async () => {
+  const { readRevisionProgress, saveRevisionProgress } = await import('../src/utils/qa-revisions.js');
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, json: string) => { values.set(key, json); },
+  };
+  const progress = [{ findingId: 'shared', completed: true }];
+  saveRevisionProgress(storage, 'first', progress);
+  assert.deepEqual(readRevisionProgress(storage, 'first'), progress);
+  assert.deepEqual(readRevisionProgress(storage, 'second'), []);
+  saveRevisionProgress(storage, 'second', [{ findingId: 'shared', completed: false }]);
+  assert.deepEqual(readRevisionProgress(storage, 'first'), progress);
+});
+
+test('QA checklist renders only linked items and omits legacy fallback instructions', async () => {
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  const revisionPlan = {
+    executiveSummary: 'Generic fallback summary',
+    addDirectives: [],
+    removeDirectives: [],
+    adjustDirectives: [{
+      actionType: 'ADJUST' as const,
+      targetElement: 'Background',
+      instruction: 'Generic fallback instruction',
+      impactReason: 'Generic',
+    }],
+  };
+  const markup = await renderAnalysisReport({ id: 'saved', qaFindings: [finding], revisionPlan });
+  const checklist = markup.match(/<section aria-labelledby="revision-checklist-title"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(checklist);
+  assert.match(checklist, new RegExp(`data-finding-id="${finding.id}"`));
+  assert.match(checklist, new RegExp(`href="#qa-finding-${finding.id}"`));
+  assert.match(checklist, /update the thumbnail evidence/);
+  assert.doesNotMatch(checklist, /Generic fallback/);
+  const empty = await renderAnalysisReport({ revisionPlan });
+  assert.match(empty, /No actionable QA findings/);
+  assert.doesNotMatch(empty, /Copy Revision Checklist/);
+});
+
+test('same-description brand findings retain only their own model regions after reordering', () => {
+  const makeBrand = (titleValue: string, thumbnailValue: string, x: number) => ({
+    ...numericContradiction,
+    type: 'brand_conflict',
+    description: 'A different logo is visible.',
+    titleValue,
+    thumbnailValue,
+    thumbnailRegion: { ...modelThumbnailRegion, visibleValue: thumbnailValue, x },
+  });
+  const sony = makeBrand('Nikon', 'Sony', 0.1);
+  const canon = makeBrand('Fuji', 'Canon', 0.6);
+  const first = adaptLegacyQaFindings({ hasImage: true, contradictions: [sony, canon] });
+  const second = adaptLegacyQaFindings({ hasImage: true, contradictions: [canon, sony] });
+  assert.deepEqual(first, second);
+  assert.equal(first.length, 2);
+  assert.deepEqual(Object.fromEntries(first.map(finding => {
+    const evidence = finding.evidence.find(item => item.source === 'thumbnail');
+    return [evidence?.value, evidence?.region?.x];
+  })), { Sony: 0.1, Canon: 0.6 });
+});
+
+const viewerCueFixtures = [
+  { kind: 'expression', source: 'visible_object', evidence: 'Raised eyebrows' },
+  { kind: 'reward', source: 'visible_object', evidence: 'Gold trophy' },
+  { kind: 'curiosity', source: 'thumbnail_text', evidence: 'WHAT IS INSIDE?' },
+  { kind: 'unexpected', source: 'visible_object', evidence: 'Upside-down chair' },
+] as const;
+const viewerCueExtraction = {
+  visibleObjects: ['Raised eyebrows', 'Gold trophy', 'Upside-down chair'],
+  ocrText: ['WHAT IS INSIDE?'],
+  confidenceLevel: 'high',
+};
+
+function viewerCardMarkup(markup: string) {
+  return markup.match(/<section aria-labelledby="viewer-instinct-title"[\s\S]*?<\/section>/)?.[0] ?? '';
+}
+
+test('Viewer Instinct accepts empty and 1–3 supported cues and caps the list', async (t) => {
+  for (const count of [0, 1, 2, 3, 4]) {
+    const reply = await analyzeModelReply(t, JSON.stringify({
+      structuredExtraction: viewerCueExtraction,
+      viewerInstinct: viewerCueFixtures.slice(0, count),
+    }));
+    assert.equal(reply.status, 200);
+    assert.deepEqual(reply.body.data.viewerInstinct, viewerCueFixtures.slice(0, Math.min(count, 3)));
+    assert.ok(reply.body.data.perceptionAnalysis);
+  }
+  const withoutImage = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: viewerCueExtraction, viewerInstinct: viewerCueFixtures,
+  }), false);
+  assert.deepEqual(withoutImage.body.data.viewerInstinct, []);
+});
+
+test('Viewer Instinct rejects invented triggers, evidence, wrong sources and psychological claims', async (t) => {
+  const reply = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: {
+      ...viewerCueExtraction,
+      visibleObjects: [...viewerCueExtraction.visibleObjects, 'Guaranteed 25% CTR', '30 ms subconscious alert'],
+    },
+    viewerInstinct: [
+      { ...viewerCueFixtures[0], kind: 'dopamine' },
+      { ...viewerCueFixtures[1], evidence: 'Snake behind the subject' },
+      { ...viewerCueFixtures[2], source: 'visible_object' },
+      { ...viewerCueFixtures[1], evidence: 'Guaranteed 25% CTR' },
+      { ...viewerCueFixtures[0], evidence: '30 ms subconscious alert' },
+      viewerCueFixtures[0],
+    ],
+  }));
+  assert.deepEqual(reply.body.data.viewerInstinct, [viewerCueFixtures[0]]);
+});
+
+test('Viewer Instinct removes QA overlap and duplicate cues and limits suggestions to one', async (t) => {
+  const reply = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: viewerCueExtraction,
+    contradictions: [{
+      ...numericContradiction,
+      type: 'brand_conflict',
+      thumbnailValue: 'Gold trophy',
+      titleValue: 'Silver cup',
+    }],
+    viewerInstinct: [
+      viewerCueFixtures[1],
+      { ...viewerCueFixtures[0], suggestion: 'increase_visibility' },
+      { ...viewerCueFixtures[0], evidence: 'RAISED EYEBROWS!', kind: 'face' },
+      { ...viewerCueFixtures[2], suggestion: 'increase_visibility' },
+    ],
+  }));
+  assert.equal(reply.body.data.qaFindings.length, 1);
+  assert.deepEqual(reply.body.data.viewerInstinct, [
+    { ...viewerCueFixtures[0], suggestion: 'increase_visibility' },
+    viewerCueFixtures[2],
+  ]);
+  const card = viewerCardMarkup(await renderAnalysisReport(reply.body.data));
+  assert.equal((card.match(/Suggested edit/g) ?? []).length, 1);
+  assert.match(card, /Crop closer around “Raised eyebrows”/);
+  assert.doesNotMatch(card, /Gold trophy|type="checkbox"/);
+});
+
+test('Viewer Instinct displays grounded evidence and handles old reports without legacy claims', async () => {
+  const modern = viewerCardMarkup(await renderAnalysisReport({
+    structuredExtraction: viewerCueExtraction as unknown as import('../src/types.js').StructuredExtraction,
+    viewerInstinct: [viewerCueFixtures[2]],
+  }));
+  assert.match(modern, /AI-read thumbnail text — WHAT IS INSIDE\?/);
+  assert.match(modern, /No change recommended from these observations/);
+
+  const old = viewerCardMarkup(await renderAnalysisReport({
+    perceptionAnalysis: {
+      primitiveBrainScore: 99,
+      first50msGistComprehension: 'Subconscious stimulus in 50ms',
+      actionableNeuroHacks: ['Guaranteed CTR'],
+    } as import('../src/types.js').PerceptionManagementDetails,
+  }));
+  assert.match(old, /No supported visual cues in this report/);
+  assert.doesNotMatch(old, /99|50ms|CTR|Suggested edit/i);
+});
+
+test('browser image checks separate decoded original and processed assets without client MIME metadata', async () => {
+  const { measureThumbnail } = await import('../src/utils/thumbnail-measurements.js');
+  const png = new Blob([Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0)]);
+  const jpeg = new Blob([Uint8Array.of(0xff, 0xd8, 0xff, 0xe0)], { type: 'image/png' });
+  const decodeSource = async (file: Blob) => {
+    assert.equal(file, png);
+    return { width: 1920, height: 1080, close() {} };
+  };
+  const { findings: original } = await measureThumbnail(png, 'source_image', decodeSource);
+  const { findings: processed } = await measureThumbnail(jpeg, 'processed_image', async () => ({
+    width: 1600, height: 900, close() {},
+  }));
+  assert.deepEqual(original.map(finding => finding.evidence[0].value), ['1920 × 1080 px', '16:9', 'PNG', '10 bytes']);
+  assert.deepEqual(processed.map(finding => finding.evidence[0].value), ['1600 × 900 px', '16:9', 'JPEG', '4 bytes']);
+  assert.ok(original.every(finding => finding.evidence[0].source === 'source_image'));
+  assert.ok(processed.every(finding => finding.evidence[0].source === 'processed_image'));
+  assert.ok([...original, ...processed].every(finding =>
+    finding.checkType === 'browser_image_measurement' && finding.severity === 'passed' &&
+    finding.action === 'NO_CHANGE' && finding.evidence[0].provenance === 'browser_image' &&
+    finding.measurement?.rule && finding.measurement.threshold,
+  ));
+});
+
+test('browser image checks refuse unknown format, failed decoding and missing pixel information', async () => {
+  const { measureThumbnail } = await import('../src/utils/thumbnail-measurements.js');
+  const bad = new Blob(['bad input'], { type: 'image/png' });
+  await assert.rejects(measureThumbnail(bad, 'source_image', async () => {
+    assert.fail('The client MIME label must not trigger decoding');
+  }), /Unsupported image file/);
+  const truncated = new Blob([Uint8Array.of(0xff, 0xd8, 0xff)]);
+  await assert.rejects(measureThumbnail(truncated, 'source_image', async () => {
+    throw new Error('codec rejected it');
+  }), /could not be decoded/);
+  let closed = false;
+  await assert.rejects(measureThumbnail(truncated, 'source_image', async () => ({
+    width: 0, height: 900, close() { closed = true; },
+  })), /pixel dimensions could not be measured/);
+  assert.equal(closed, true);
+});
+
+test('browser image checks report application warnings for dimensions, ratio and byte limits', async () => {
+  const { measureThumbnail, MAX_UPLOAD_IMAGE_BYTES } = await import('../src/utils/thumbnail-measurements.js');
+  const webp = new Blob(['RIFF', Uint8Array.of(0, 0, 0, 0), 'WEBP', new Uint8Array(MAX_UPLOAD_IMAGE_BYTES)]);
+  const { findings } = await measureThumbnail(webp, 'processed_image', async () => ({
+    width: 640, height: 800, close() {},
+  }));
+  assert.deepEqual(findings.map(finding => [finding.severity, finding.action]), [
+    ['major', undefined], ['major', undefined], ['passed', 'NO_CHANGE'], ['major', undefined],
+  ]);
+  assert.equal(findings[1].evidence[0].value, '4:5');
+  assert.match(findings[1].measurement?.rule ?? '', /Application recommendation/);
+  assert.ok(findings.every(finding => !finding.evidence[0].region));
+  const { findings: tiny } = await measureThumbnail(webp, 'source_image', async () => ({
+    width: 1, height: 1, close() {},
+  }));
+  assert.equal(tiny.find(finding => finding.category === 'image_aspect_ratio')?.severity, 'major');
+});
+
+test('measured Passed and NO_CHANGE render with provenance and never enter the revision checklist', async () => {
+  const { measureThumbnail } = await import('../src/utils/thumbnail-measurements.js');
+  const { getQaRevisionItems } = await import('../src/utils/qa-revisions.js');
+  const { findings } = await measureThumbnail(new Blob([Uint8Array.of(0xff, 0xd8, 0xff)]),
+    'processed_image', async () => ({ width: 1600, height: 900, close() {} }));
+  const markup = qaMarkup(await renderAnalysisReport({ qaFindings: findings }));
+  assert.match(markup, /<dt>Passed<\/dt><dd[^>]*>4<\/dd>/);
+  assert.match(markup, /Browser image measurement/);
+  assert.match(markup, /Processed upload/);
+  assert.match(markup, /No change needed/);
+  assert.doesNotMatch(markup, /Location not verified|High confidence|AI-inferred/);
+  const [actionable] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  assert.deepEqual(getQaRevisionItems([...findings, { ...actionable, action: 'NO_CHANGE' }]), []);
+});
+
+async function renderWithLanguage(element: import('react').ReactElement) {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { LanguageProvider } = await import('../src/context/LanguageContext.js');
+  return renderToStaticMarkup(createElement(LanguageProvider, { children: element }));
+}
+
+test('main navigation and form offer QA while secondary tools preserve the closed beta notice', async () => {
+  const { createElement } = await import('react');
+  const { default: App } = await import('../src/App.js');
+  const markup = await renderWithLanguage(createElement(App));
+  const nav = markup.match(/<nav[^>]*>[\s\S]*?<\/nav>/)?.[0];
+  const form = markup.match(/<form[^>]*>[\s\S]*?<\/form>/)?.[0];
+  const footer = markup.match(/<footer[^>]*>[\s\S]*?<\/footer>/)?.[0];
+  assert.ok(nav && form && footer);
+  assert.match(nav, /Thumbnail QA/);
+  assert.match(nav, /Saved Analyses/);
+  assert.doesNotMatch(nav, /Simulator|Idea &amp; Strategy|Concept|Beta/);
+  assert.match(form, /type="file"/);
+  assert.match(form, /Run Thumbnail QA/);
+  assert.doesNotMatch(form, /Generate|CTR|Closed Beta/);
+  assert.match(footer, /Beta \/ Legacy tools/);
+  assert.match(footer, /closed beta for invited testers/);
+  assert.doesNotMatch(footer, /<details[^>]*\bopen\b|<button[^>]*>[^<]*Generate/i);
+});
+
+test('QA markers and checklist come before legacy rating and report details', async () => {
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  const markup = await renderAnalysisReport({ qaFindings: [finding], uploadedImage: '/thumbnail.jpg' });
+  const preview = markup.indexOf('id="qa-cover-preview"');
+  const findings = markup.indexOf('id="qa-findings-title"');
+  const checklist = markup.indexOf('id="revision-checklist-title"');
+  const assessment = markup.indexOf('Legacy assessment');
+  assert.ok(preview !== -1 && preview < findings && findings < checklist && checklist < assessment);
+  assert.match(qaMarkup(markup), /aria-controls="qa-cover-preview"/);
+  assert.doesNotMatch(qaMarkup(markup), /CTR|Assessment Grade|Generate/);
+  assert.match(markup, /Legacy report details/);
+  assert.doesNotMatch(markup, /<details[^>]*\bopen\b/);
+});
+
+test('saved history distinguishes analyses from legacy concepts without ranking them by CTR', async () => {
+  const { createElement } = await import('react');
+  const { HistoryView } = await import('../src/components/HistoryView.js');
+  const markup = await renderWithLanguage(createElement(HistoryView, {
+    audits: [
+      { id: 'analysis', timestamp: 1, videoTitle: 'Old report', videoTopic: '', hasImage: true,
+        ctrScore: 92, analysis: { overallCtrScore: 92 } as import('../src/types.js').AnalysisResult },
+      { id: 'concept', timestamp: 2, videoTitle: 'Old concept', videoTopic: '', hasImage: false,
+        concept: { conceptTitle: 'Saved concept fixture' } as import('../src/types.js').ConceptResult },
+    ],
+    onSelectAudit() {}, onClearHistory() {}, onRemoveAudit() {},
+  }));
+  assert.match(markup, /Old report[\s\S]*Open Report/);
+  assert.match(markup, /Old concept[\s\S]*Saved concept · Legacy[\s\S]*Open Saved Concept/);
+  assert.doesNotMatch(markup, /92\/100/);
+});
+
+test('legacy report without QA evidence keeps an empty QA section and closed score', async () => {
+  const markup = await renderAnalysisReport({
+    qaFindings: undefined,
+    ctrGrade: 'A',
+    overallCtrScore: 91,
+    abTestDetails: { alternativeTitle: 'Older partial A/B experiment' } as import('../src/types.js').ABTestDetails,
+  });
+  assert.match(qaMarkup(markup), /No verified QA findings are available/);
+  assert.doesNotMatch(qaMarkup(markup), /Passed|91\/100/);
+  assert.match(markup, /Legacy assessment[\s\S]*91\/100/);
+  assert.match(markup, /Older partial A\/B experiment/);
+});
+
+test('QA comparison matches reworded findings whose estimated regions move or disappear', async () => {
+  const { compareQaFindings } = await import('../src/utils/qa-identity.js');
+  const build = (description: string, region?: typeof modelThumbnailRegion) => adaptLegacyQaFindings({
+    hasImage: true, structuredExtraction: { ocrText: numericExtraction.ocrText },
+    contradictions: [{ ...numericContradiction, description, thumbnailRegion: region }],
+  })[0];
+  const original = build('The thumbnail shows a different count.', modelThumbnailRegion);
+  const moved = build('The count shown in the image differs.', { ...modelThumbnailRegion, x: 0.65 });
+  const unlocated = build('Different quantity.');
+  assert.equal(original.ruleKey, 'ai:numeric_conflict');
+  assert.equal(original.id, moved.id);
+  assert.equal(original.fingerprint, moved.fingerprint);
+  assert.notEqual(original.description, moved.description);
+  assert.notDeepEqual(original.evidence, moved.evidence);
+  for (const current of [moved, unlocated]) {
+    assert.deepEqual(compareQaFindings([original], [current]), {
+      matched: [{ previous: original, current }], added: [], resolved: [],
+    });
+  }
+});
+
+test('QA comparison identifies additions and resolutions across different targets and rules', async () => {
+  const { compareQaFindings } = await import('../src/utils/qa-identity.js');
+  const build = (item: typeof numericContradiction) => adaptLegacyQaFindings({
+    hasImage: true, contradictions: [item],
+  })[0];
+  const stable = build(numericContradiction);
+  const differentPromise = build({ ...numericContradiction, titleValue: '50' });
+  const differentTarget = build({ ...numericContradiction, thumbnailValue: '30' });
+  const differentRule = build({ ...numericContradiction, type: 'model_conflict' });
+  const current = { ...stable, id: 'different-report-local-id' };
+  assert.deepEqual(compareQaFindings([stable, differentPromise], [differentTarget, current, differentRule]), {
+    matched: [{ previous: stable, current }], added: [differentTarget, differentRule], resolved: [differentPromise],
+  });
+  assert.equal(new Set([stable, differentPromise, differentTarget, differentRule].map(item => item.id)).size, 4);
+  assert.equal(validateQaFindings([stable, differentPromise, differentTarget, differentRule]), true);
+  assert.equal(validateQaFindings([{ ...stable, ruleKey: differentRule.ruleKey }]), false);
+});
+
+test('QA comparison supports older findings and leaves revision progress isolated by analysis', async () => {
+  const { compareQaFindings } = await import('../src/utils/qa-identity.js');
+  const { readRevisionProgress, saveRevisionProgress } = await import('../src/utils/qa-revisions.js');
+  const [current] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  const { ruleKey, ...previous } = current;
+  assert.equal(validateQaFindings([previous]), true);
+  assert.deepEqual(compareQaFindings([previous], [current]).matched, [{ previous, current }]);
+  const markup = qaMarkup(await renderAnalysisReport({ qaFindings: [previous] }));
+  assert.match(markup, /The title says 10 and the thumbnail shows 20/);
+  const storage = new Map<string, string>();
+  const browserStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } };
+  saveRevisionProgress(browserStorage, 'V1', [{ findingId: previous.id, completed: true }]);
+  assert.deepEqual(readRevisionProgress(browserStorage, 'V1'), [{ findingId: current.id, completed: true }]);
+  assert.deepEqual(readRevisionProgress(browserStorage, 'V2'), []);
+});
+
+test('QA comparison separates measured asset scopes and recognizes a warning that passes', async () => {
+  const { compareQaFindings } = await import('../src/utils/qa-identity.js');
+  const { measureThumbnail } = await import('../src/utils/thumbnail-measurements.js');
+  const jpeg = new Blob([Uint8Array.of(0xff, 0xd8, 0xff)]);
+  const measure = (scope: 'source_image' | 'processed_image', width: number, height: number) =>
+    measureThumbnail(jpeg, scope, async () => ({ width, height, close() {} })).then(result => result.findings);
+  const sourceBefore = await measure('source_image', 1600, 1000);
+  const sourceAfter = await measure('source_image', 1600, 900);
+  const processedBefore = await measure('processed_image', 1600, 1000);
+  const processedAfter = await measure('processed_image', 1500, 900);
+  const before = [...sourceBefore, ...processedBefore];
+  const after = [...sourceAfter, ...processedAfter];
+  const { matched, added, resolved } = compareQaFindings(before, after);
+  assert.equal(new Set(after.map(finding => finding.id)).size, after.length);
+  assert.deepEqual(matched.map(pair => pair.current.ruleKey), ['measurement:processed_image:image_aspect_ratio']);
+  assert.notEqual(matched[0].previous.evidence[0].value, matched[0].current.evidence[0].value);
+  assert.deepEqual(added, []);
+  assert.deepEqual(resolved.map(finding => finding.ruleKey), ['measurement:source_image:image_aspect_ratio']);
+  const legacyMeasured = processedBefore.map(({ ruleKey, ...finding }) => finding);
+  assert.equal(compareQaFindings(legacyMeasured, processedAfter).matched.length, 1);
+});
+
+test('QA comparison rejects duplicate IDs and ambiguous issue identities', async () => {
+  const { compareQaFindings } = await import('../src/utils/qa-identity.js');
+  const [finding] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+  assert.throws(() => compareQaFindings([finding, finding], []), /Duplicate QA finding ID/);
+  assert.throws(() => compareQaFindings([], [finding, { ...finding, id: 'other' }]), /Duplicate QA issue identity/);
+});
+
+test('QA directive identity tracks the target independently of instruction phrasing', async () => {
+  const { compareQaFindings } = await import('../src/utils/qa-identity.js');
+  const build = (targetElement: string, instruction: string) => adaptLegacyQaFindings({
+    hasImage: true,
+    revisionPlan: {
+      addDirectives: [{ targetElement, instruction }],
+      removeDirectives: [{ targetElement, instruction: 'Remove from the layout' }],
+    },
+  })[0];
+  const before = build('Corner logo', 'Keep it in the corner');
+  const rephrased = build('CORNER LOGO', 'Show it in the top right');
+  const otherTarget = build('Channel badge', 'Keep it in the corner');
+  assert.deepEqual(compareQaFindings([before], [rephrased, otherTarget]), {
+    matched: [{ previous: before, current: rephrased }], added: [otherTarget], resolved: [],
+  });
+});
+
+test('analysis rejects malformed model field types and oversized text without disclosing payloads', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  for (const model of [null, [], { prioritizedImprovements: [null] }, {
+    structuredExtraction: { ocrText: ['valid', 10] },
+  }, { perceptionAnalysis: { visualScanpath: [{}] } }, { summary: 'x'.repeat(8001) }, {
+    summary: 'x'.repeat(132000),
+  }]) {
+    const result = await analyzeModelReply(t, JSON.stringify(model));
+    assert.equal(result.status, 502);
+    assert.equal(result.body.success, false);
+  }
+  assert.ok(log.mock.calls.every(call => call.arguments.length === 1));
+});
+
+test('invalid model region types leave the grounded finding intact without an overlay', async (t) => {
+  const model = {
+    structuredExtraction: numericExtraction,
+    contradictions: [{ ...numericContradiction, thumbnailRegion: { ...modelThumbnailRegion, x: 'unknown' } }],
+  };
+  const { status, body } = await analyzeModelReply(t, JSON.stringify(model));
+  assert.equal(status, 200);
+  assert.equal(body.data.qaFindings.length, 1);
+  assert.ok(body.data.qaFindings[0].evidence.every((evidence: { region?: unknown }) => !evidence.region));
+});
+
+test('analysis refuses mismatched image containers and excessive request bodies before calling upstream', async (t) => {
+  const { handleAnalyzeThumbnailRequest, MAX_JSON_BYTES } = await import('../api/_lib.js');
+  const upstream = t.mock.method(globalThis, 'fetch', async () => {
+    assert.fail('Invalid input must not be sent upstream');
+  });
+  const base = { videoTitle: 'Synthetic test input', videoTopic: 'Fixture' };
+  for (const [body, expected] of [
+    [{ ...base, imageBase64: `data:image/jpeg;base64,${fixturePng}` }, 400],
+    [{ ...base, imageBase64: `data:image/png;base64,${fixturePng.slice(0, -12)}` }, 400],
+    [{ ...base, imageBase64: `data:image/png;base64,${fixturePng}=` }, 400],
+    [null, 400],
+    [{ ...base, extra: 'é'.repeat(MAX_JSON_BYTES / 2 + 1) }, 413],
+  ] as const) {
+    const res = createResponse();
+    await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '192.0.2.10', body }, res);
+    assert.equal(res.statusCode, expected);
+  }
+  assert.equal(upstream.mock.calls.length, 0);
+});
+
+test('IP and origin resolution use the trusted request metadata', async () => {
+  const { getClientIp } = await import('../api/_lib.js');
+  assert.equal(getClientIp({
+    ip: '192.0.2.1', headers: { 'x-forwarded-for': '192.0.2.2' },
+  }), '192.0.2.1');
+  const res = createResponse();
+  assert.equal(handleCors({
+    method: 'POST', headers: { origin: 'https://fixture.invalid', host: 'thumbmaster.example' },
+  }, res), true);
+  assert.equal(res.statusCode, 403);
+});
+
+test('quota reservation is bounded and visible before the first upstream operation', async (t) => {
+  const { rateLimitStore, handleAnalyzeThumbnailRequest, getNextMidnightUtc } = await import('../api/_lib.js');
+  const limitKey = 'audit-reserve-fixture';
+  assert.equal(rateLimitStore.reserve(limitKey, 1, getNextMidnightUtc())?.count, 1);
+  assert.equal(rateLimitStore.reserve(limitKey, 1, getNextMidnightUtc()), undefined);
+  const original = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'local-mock-only';
+  t.after(() => {
+    if (original === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = original;
+  });
+  const ip = '192.0.2.11';
+  const upstream = t.mock.method(globalThis, 'fetch', async () => {
+    assert.equal(rateLimitStore.get(`ip:${ip}:/api/analyze-thumbnail`)?.count, 1);
+    return Response.json({ error: { code: 400, message: 'SYNTHETIC_UPSTREAM_MESSAGE' } }, { status: 400 });
+  });
+  t.mock.method(console, 'warn', () => {});
+  const log = t.mock.method(console, 'error', () => {});
+  const res = createResponse();
+  await handleAnalyzeThumbnailRequest({
+    method: 'POST', ip, body: { videoTitle: 'Synthetic test input', videoTopic: 'Fixture' },
+  }, res);
+  assert.equal(res.statusCode, 500);
+  assert.equal(upstream.mock.calls.length, 1);
+  assert.doesNotMatch(JSON.stringify([res.body, ...log.mock.calls.map(call => call.arguments)]), /SYNTHETIC_UPSTREAM_MESSAGE/);
+});
+
+test('upload has a native keyboard control and an independent file input', async () => {
+  const { createElement } = await import('react');
+  const { ThumbnailForm } = await import('../src/components/ThumbnailForm.js');
+  const markup = await renderWithLanguage(createElement(ThumbnailForm, { onSubmit() {}, isLoading: false }));
+  assert.match(markup, /<input[^>]*type="file"[^>]*\/><button type="button"[\s\S]*?Drag and drop your thumbnail/);
+});
+
+test('paid quota trusts server-managed Supabase app metadata through the auth handler', async (t) => {
+  const { verifyAuthHeader } = await import('../api/_lib.js');
+  const names = ['SUPABASE_URL', 'SUPABASE_ANON_KEY'] as const;
+  const original = names.map(name => process.env[name]);
+  process.env.SUPABASE_URL = 'https://supabase-fixture.invalid';
+  process.env.SUPABASE_ANON_KEY = 'local-mock-only';
+  t.after(() => names.forEach((name, index) => {
+    if (original[index] === undefined) delete process.env[name];
+    else process.env[name] = original[index];
+  }));
+  let adminTier: string | undefined;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    id: 'fixture-user',
+    user_metadata: { tier: 'pro' },
+    app_metadata: { tier: adminTier },
+  }));
+  assert.equal((await verifyAuthHeader('Bearer fixture-token')).user?.tier, 'free');
+  adminTier = 'pro';
+  assert.equal((await verifyAuthHeader('Bearer fixture-token')).user?.tier, 'pro');
+});
+
+test('streamed request size uses bytes and rejects above the same parser limit', async () => {
+  const { parseBody, MAX_JSON_BYTES } = await import('../api/_lib.js');
+  const { Readable } = await import('node:stream');
+  assert.deepEqual(await parseBody(Readable.from([Buffer.from('{"title":'), Buffer.from('"Fixture"}')])), { title: 'Fixture' });
+  await assert.rejects(parseBody(Readable.from([Buffer.alloc(MAX_JSON_BYTES), Buffer.alloc(1)])), { status: 413 });
+  await assert.rejects(parseBody({ headers: { 'content-encoding': 'gzip' }, body: {} }), { status: 415 });
+});
+
+test('deployed runtime rejects paid analysis before invoking Gemini when shared quota is absent', async (t) => {
+  const { handleAnalyzeThumbnailRequest, handleGenerateThumbnailConceptRequest } = await import('../api/_lib.js');
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  t.after(() => { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('A blocked route must not access upstream'));
+  const body = { videoTitle: 'Synthetic title', videoTopic: 'Synthetic topic', imageBase64: `data:image/png;base64,${fixturePng}` };
+  const qa = createResponse();
+  await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '192.0.2.42', body }, qa);
+  assert.equal(qa.statusCode, 503);
+  const concept = createResponse();
+  await handleGenerateThumbnailConceptRequest({ method: 'POST', ip: '192.0.2.42', body }, concept);
+  assert.equal(concept.statusCode, 403);
+  assert.equal(fetch.mock.calls.length, 0);
+});
+
+test('concept endpoint requires an administrator-granted beta entitlement', async (t) => {
+  const { handleGenerateThumbnailConceptRequest } = await import('../api/_lib.js');
+  const keys = ['NODE_ENV', 'SUPABASE_URL', 'SUPABASE_ANON_KEY', 'GEMINI_API_KEY'] as const;
+  const previous = keys.map(key => process.env[key]);
+  Object.assign(process.env, {
+    NODE_ENV: 'development', SUPABASE_URL: 'https://supabase-fixture.invalid',
+    SUPABASE_ANON_KEY: 'mock-only', GEMINI_API_KEY: 'mock-only',
+  });
+  t.after(() => keys.forEach((key, i) => {
+    if (previous[i] === undefined) delete process.env[key];
+    else process.env[key] = previous[i];
+  }));
+  let invited = false;
+  let geminiCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).includes('supabase-fixture.invalid')) {
+      return Response.json({
+        id: 'invited-fixture', user_metadata: { thumbnail_concept_beta: true },
+        app_metadata: { thumbnail_concept_beta: invited },
+      });
+    }
+    geminiCalls++;
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"conceptTitle":"Fixture concept"}' }] } }] });
+  });
+  const request = {
+    method: 'POST', headers: { authorization: 'Bearer fixture-token' },
+    body: { videoTitle: 'Synthetic title', videoTopic: 'Synthetic topic' },
+  };
+  const denied = createResponse();
+  await handleGenerateThumbnailConceptRequest(request, denied);
+  assert.equal(denied.statusCode, 403);
+  assert.equal(geminiCalls, 0);
+  invited = true;
+  const allowed = createResponse();
+  await handleGenerateThumbnailConceptRequest(request, allowed);
+  assert.equal(allowed.statusCode, 200);
+  assert.equal(geminiCalls, 1);
+});
+
+test('SDK fallback makes at most one additional call and shares an abort deadline', async (t) => {
+  const { generateContentWithFallback, getGenAIClient } = await import('../api/_lib.js');
+  const original = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'mock-only';
+  t.after(() => { if (original === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = original; });
+  t.mock.method(console, 'warn', () => {});
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    return Response.json({ error: { code: 503, message: 'Fixture failure' } }, { status: 503 });
+  });
+  const model = getGenAIClient();
+  await assert.rejects(generateContentWithFallback(model, { contents: 'Fixture' }, 'fixture'));
+  assert.equal(fetch.mock.calls.length, 2);
+  await assert.rejects(generateContentWithFallback(model, { contents: 'Fixture' }, 'fixture', AbortSignal.abort()));
+  assert.equal(fetch.mock.calls.length, 2);
+});
+
+test('image validation applies the encoded dimension limits before upstream work', () => {
+  const bounds = Buffer.from(fixturePng, 'base64');
+  bounds.writeUInt32BE(4097, 16);
+  assert.equal(validateAndParseBase64Image(`data:image/png;base64,${bounds.toString('base64')}`), null);
+  bounds.writeUInt32BE(4000, 16);
+  bounds.writeUInt32BE(4000, 20);
+  assert.equal(validateAndParseBase64Image(`data:image/png;base64,${bounds.toString('base64')}`), null);
+});
+
+test('clearing report history removes associated and orphaned revision progress without deleting unrelated storage', async () => {
+  const { clearSavedThumbnailHistory, removeRevisionProgress, saveRevisionProgress } = await import('../src/utils/qa-revisions.js');
+  const values = new Map([['thumbmaster_audits', '[]'], ['other-preference', 'keep']]);
+  const storage = {
+    get length() { return values.size; },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+  saveRevisionProgress(storage, 'one', [{ findingId: 'test', completed: true }]);
+  saveRevisionProgress(storage, 'orphan', []);
+  removeRevisionProgress(storage, 'one');
+  assert.equal(values.has('thumbmaster_revision_progress:one'), false);
+  clearSavedThumbnailHistory(storage);
+  assert.deepEqual([...values], [['other-preference', 'keep']]);
+});
+
+test('only one concurrent development request reserves the last quota unit', async (t) => {
+  const { rateLimitStore, handleAnalyzeThumbnailRequest, getNextMidnightUtc } = await import('../api/_lib.js');
+  const original = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'mock-only';
+  t.after(() => { if (original === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = original; });
+  const ip = '192.0.2.43';
+  rateLimitStore.set(`ip:${ip}:/api/analyze-thumbnail`, { count: 29, resetTime: getNextMidnightUtc() });
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    entered();
+    await pending;
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] });
+  });
+  const req = { method: 'POST', ip, body: { videoTitle: 'Synthetic title', videoTopic: 'Synthetic topic' } };
+  const first = createResponse();
+  const second = createResponse();
+  const running = handleAnalyzeThumbnailRequest(req, first);
+  await started;
+  try {
+    await handleAnalyzeThumbnailRequest(req, second);
+    assert.equal(second.statusCode, 429);
+    assert.equal(fetch.mock.calls.length, 1);
+  } finally {
+    release();
+    await running;
+  }
+  assert.equal(first.statusCode, 200);
+  assert.equal((first.body as { quota: { remaining: number } }).quota.remaining, 0);
+});

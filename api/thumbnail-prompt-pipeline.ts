@@ -217,7 +217,7 @@ RULES:
       evidenceConfidence: (parsed.evidenceConfidence === 'high' || parsed.evidenceConfidence === 'medium' || parsed.evidenceConfidence === 'low') ? parsed.evidenceConfidence : 'medium',
     };
   } catch (err: any) {
-    console.warn('[stage1-video-understanding] Model call fallback due to error:', err?.message);
+    console.warn('[stage1-video-understanding] Model call fallback due to error:');
     return fallbackStage1Understanding(input);
   }
 }
@@ -345,7 +345,7 @@ Extract the exact structural composition signature of this uploaded image.`;
       weaknesses: Array.isArray(parsed.weaknesses) ? parsed.weaknesses.map((w: any) => sanitizeString(w, 150)) : [],
     };
   } catch (err: any) {
-    console.warn('[stage2-thumbnail-audit] Vision audit fallback:', err?.message);
+    console.warn('[stage2-thumbnail-audit] Vision audit fallback:');
     return {
       identityReferencePresent: true,
       recognizableSubjects: ['Creator'],
@@ -488,7 +488,7 @@ You MUST explore completely different camera angles, poses, and environmental ar
     }
     throw new Error('Insufficient candidates returned from model');
   } catch (err: any) {
-    console.warn('[stage3-concept-generation] Fallback candidates due to:', err?.message);
+    console.warn('[stage3-concept-generation] Fallback candidates due to:');
     return fallbackStage3Candidates(videoUnderstanding);
   }
 }
@@ -827,7 +827,7 @@ Compile into the final polished English text-to-image prompt ending with --ar 16
     }
     return cleaned;
   } catch (err: any) {
-    console.warn('[stage6-compile-prompt] Fallback to deterministic prompt builder:', err?.message);
+    console.warn('[stage6-compile-prompt] Fallback to deterministic prompt builder:');
     return fallbackStage6Prompt(winningConcept, videoTitle, identityPreservationNeeded);
   }
 }
@@ -958,7 +958,7 @@ Synthesize the final production prompt that smartly upgrades this thumbnail's co
     }
     return cleaned;
   } catch (err: any) {
-    console.warn('[stage-elevate-original-thumbnail] Fallback to deterministic prompt builder:', err?.message);
+    console.warn('[stage-elevate-original-thumbnail] Fallback to deterministic prompt builder:');
     return fallbackElevateOriginalPrompt(videoUnderstanding, sig, videoTitle, diagnosticContext);
   }
 }

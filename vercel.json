@@ -1,5 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": { "feature/thumbnail-qa-revision": false }
+  },
   "functions": {
     "api/*.ts": {
       "maxDuration": 60
