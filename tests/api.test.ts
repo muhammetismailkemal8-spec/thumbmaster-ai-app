@@ -2049,3 +2049,82 @@ test('only one concurrent development request reserves the last quota unit', asy
   assert.equal(first.statusCode, 200);
   assert.equal((first.body as { quota: { remaining: number } }).quota.remaining, 0);
 });
+
+function configureMockRedis(t: TestContext) {
+  t.mock.method(console, 'warn', () => {});
+  const values = {
+    VERCEL: '1', VERCEL_ENV: 'preview', NODE_ENV: 'production',
+    UPSTASH_REDIS_KV_REST_API_URL: 'https://redis-fixture.invalid',
+    UPSTASH_REDIS_KV_REST_API_TOKEN: 'mock-only', RATE_LIMIT_IDENTITY_SALT: 'mock-only-test-salt-not-for-deployment',
+    GEMINI_API_KEY: 'mock-only',
+  };
+  for (const [name, value] of Object.entries(values)) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+}
+
+test('Preview quota permits only the last concurrent reservation and resets at UTC midnight', async (t) => {
+  configureMockRedis(t);
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  let day = 20001;
+  let storedDay = day;
+  let storedCount = 29;
+  let aiCalls = 0;
+  const keys = new Set<string>();
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).startsWith('https://redis-fixture.invalid')) {
+      const [command, script, keyCount, key, limit] = JSON.parse(String(options?.body));
+      assert.equal(command, 'EVAL');
+      assert.match(script, /redis.call\('TIME'\)/);
+      assert.match(script, /redis.call\('EXPIREAT', KEYS\[1\], reset\)/);
+      assert.equal(keyCount, '1');
+      assert.match(key, /^thumbmaster:daily:v1:[0-9a-f]{64}$/);
+      keys.add(key);
+      if (storedDay !== day) { storedDay = day; storedCount = 0; }
+      return Response.json({ result: [storedCount >= Number(limit) ? -1 : ++storedCount, (day + 1) * 86400] });
+    }
+    aiCalls++;
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] });
+  });
+  const request = { method: 'POST', ip: '192.0.2.31', body: { videoTitle: 'Example', videoTopic: 'Example' } };
+  const submit = async () => {
+    const response = createResponse();
+    await handleAnalyzeThumbnailRequest(request, response);
+    return response;
+  };
+  const responses = await Promise.all([submit(), submit()]);
+  assert.deepEqual(responses.map(r => r.statusCode).sort(), [200, 429]);
+  assert.equal(aiCalls, 1);
+  day++;
+  const next = await submit();
+  assert.equal(next.statusCode, 200);
+  assert.deepEqual((next.body as any).quota, { remaining: 29, limit: 30, resetAt: new Date((day + 1) * 86400000).toISOString() });
+  assert.equal(keys.size, 1);
+});
+
+test('Production fails closed on Redis failure or an invalid reply before model access', async (t) => {
+  configureMockRedis(t);
+  process.env.VERCEL_ENV = 'production';
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  let mode = 'network';
+  let redisCalls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.match(String(url), /^https:\/\/redis-fixture\.invalid/);
+    redisCalls++;
+    if (mode === 'network') throw new Error('private fixture detail');
+    if (mode === 'http') return new Response(null, { status: 503 });
+    return Response.json({ result: [1, 'malformed'] });
+  });
+  for (mode of ['network', 'http', 'invalid']) {
+    const response = createResponse();
+    await handleAnalyzeThumbnailRequest({
+      method: 'POST', ip: '192.0.2.32', body: { videoTitle: 'Example', videoTopic: 'Example' },
+    }, response);
+    assert.equal(response.statusCode, 503);
+    assert.doesNotMatch(JSON.stringify(response.body), /private fixture detail|redis-fixture/);
+  }
+  assert.equal(redisCalls, 3);
+  assert.equal(fetch.mock.calls.length, 3);
+});

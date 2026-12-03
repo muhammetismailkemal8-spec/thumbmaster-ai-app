@@ -1,3 +1,4 @@
+import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
 import { matchesImageContainer } from './_image-structure.js';
 import { modelResponseFitsBudget, validModelObject } from './_model-response.js';
 import { isIP } from 'node:net';
@@ -900,6 +901,29 @@ function distributedQuotaRequired(): boolean {
     (process.env.VERCEL === '1' && process.env.VERCEL_ENV !== 'development');
 }
 
+async function reserveDailyQuota(key: string, limit: number): Promise<QuotaReservation> {
+  if (distributedQuotaRequired()) {
+    if (key.startsWith('ip:unknown-ip:')) return { state: 'unavailable' };
+    return reserveUpstashQuota(key, limit);
+  }
+  const resetTime = getNextMidnightUtc();
+  const record = rateLimitStore.reserve(key, limit, resetTime);
+  return record ? { state: 'reserved', ...record } : { state: 'exhausted', resetTime };
+}
+
+function rejectQuota(res: any, reservation: Exclude<QuotaReservation, { state: 'reserved' }>, limit: number) {
+  if (reservation.state === 'unavailable') {
+    return res.status(503).json({ success: false, error: 'AI requests are temporarily unavailable. Please try again later.' });
+  }
+  const retryAfter = Math.max(1, Math.ceil((reservation.resetTime - Date.now()) / 1000));
+  res.setHeader('Retry-After', String(retryAfter));
+  return res.status(429).json({
+    success: false, error: 'Daily quota reached. Quota resets at midnight UTC.',
+    retryAfter, retryAfterSeconds: retryAfter,
+    quota: { remaining: 0, limit, resetAt: new Date(reservation.resetTime).toISOString() },
+  });
+}
+
 export function getGenAIClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -1141,27 +1165,6 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       allowedLimit = limits.unauthenticated;
     }
 
-    const nextMidnight = getNextMidnightUtc();
-    const existing = await rateLimitStore.get(key);
-    const now = Date.now();
-
-    if (existing && now <= existing.resetTime && existing.count >= allowedLimit) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetTime - now) / 1000));
-      return res.status(429).json({
-        success: false,
-        error: user
-          ? `Daily quota reached (${existing.count}/${allowedLimit} requests). Quota resets at midnight UTC.`
-          : `Unauthenticated daily limit reached (${existing.count}/${allowedLimit} requests). Please sign in for higher daily limits.`,
-        retryAfter: retryAfterSeconds,
-        quota: {
-          remaining: 0,
-          limit: allowedLimit,
-          resetAt: new Date(existing.resetTime).toISOString(),
-        },
-      });
-    }
-
-    // Body parsing
     let body: any;
     try {
       body = await parseBody(req);
@@ -1211,23 +1214,9 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       });
     }
 
-    if (distributedQuotaRequired()) {
-      return res.status(503).json({
-        success: false,
-        error: 'AI requests are unavailable until shared quota is configured.',
-      });
-    }
-
+    const record = await reserveDailyQuota(key, allowedLimit);
+    if (record.state !== 'reserved') return rejectQuota(res, record, allowedLimit);
     const ai = getGenAIClient();
-    const record = rateLimitStore.reserve(key, allowedLimit, nextMidnight);
-    if (!record) {
-      return res.status(429).json({
-        success: false,
-        error: 'Daily quota reached. Quota resets at midnight UTC.',
-        retryAfterSeconds: Math.max(1, Math.ceil((nextMidnight - Date.now()) / 1000)),
-        quota: { remaining: 0, limit: allowedLimit, resetAt: new Date(nextMidnight).toISOString() },
-      });
-    }
 
     const systemInstruction = `You are a professional YouTube visual design director and thumbnail diagnostic analyst.
 Your task is to provide an objective, transparent, and defensible heuristic assessment of the provided video title and thumbnail.
@@ -2343,26 +2332,6 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
       allowedLimit = limits.unauthenticated;
     }
 
-    const nextMidnight = getNextMidnightUtc();
-    const existing = await rateLimitStore.get(key);
-    const now = Date.now();
-
-    if (existing && now <= existing.resetTime && existing.count >= allowedLimit) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetTime - now) / 1000));
-      return res.status(429).json({
-        success: false,
-        error: user
-          ? `Daily quota reached (${existing.count}/${allowedLimit} requests). Quota resets at midnight UTC.`
-          : `Unauthenticated daily limit reached (${existing.count}/${allowedLimit} requests). Please sign in for higher daily limits.`,
-        retryAfter: retryAfterSeconds,
-        quota: {
-          remaining: 0,
-          limit: allowedLimit,
-          resetAt: new Date(existing.resetTime).toISOString(),
-        },
-      });
-    }
-
     let body: any;
     try {
       body = await parseBody(req);
@@ -2416,23 +2385,9 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     const emotionGoal = emotionCheck.sanitized;
     const customStyle = styleCheck.sanitized;
 
-    if (distributedQuotaRequired()) {
-      return res.status(503).json({
-        success: false,
-        error: 'AI requests are unavailable until shared quota is configured.',
-      });
-    }
-
+    const record = await reserveDailyQuota(key, allowedLimit);
+    if (record.state !== 'reserved') return rejectQuota(res, record, allowedLimit);
     const ai = getGenAIClient();
-    const record = rateLimitStore.reserve(key, allowedLimit, nextMidnight);
-    if (!record) {
-      return res.status(429).json({
-        success: false,
-        error: 'Daily quota reached. Quota resets at midnight UTC.',
-        retryAfterSeconds: Math.max(1, Math.ceil((nextMidnight - Date.now()) / 1000)),
-        quota: { remaining: 0, limit: allowedLimit, resetAt: new Date(nextMidnight).toISOString() },
-      });
-    }
 
     const systemInstruction = `You are the world's top YouTube Thumbnail Design Director, CTR expert, and AI Prompt Engineer.
 Your task is to analyze the video title and topic to create a directly actionable, professional thumbnail design (AI Thumbnail Blueprint).

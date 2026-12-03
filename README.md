@@ -9,8 +9,10 @@ npm run lint
 npm run build
 ```
 
-Use `npm run dev` for local development and `npm start` for the production build. Development uses an in-process daily quota. Production and deployed Vercel environments return 503 before paid AI calls while a shared, atomic quota backend is unavailable. Browser image measurements still run locally.
+Use `npm run dev` for local development and `npm start` for the production build. Development uses an in-process daily quota. Production and deployed Vercel environments reserve quota atomically in Upstash Redis before paid AI calls. A missing configuration or Redis failure returns 503 without starting a model request. Browser image measurements still run locally.
 
 - `GEMINI_API_KEY` is a server-only credential for local model access.
 - `SUPABASE_URL` and `SUPABASE_ANON_KEY` configure server-side verification of Supabase access tokens. Concept access requires the administrator-managed `app_metadata.thumbnail_concept_beta` flag. Client-editable metadata grants no access.
 - `TRUST_PROXY_HOPS` applies only to Express deployments with an enforced proxy path. Configure `ALLOWED_ORIGIN` and `APP_URL` for explicitly permitted origins.
+
+Configure the server-only variables `UPSTASH_REDIS_KV_REST_API_URL`, `UPSTASH_REDIS_KV_REST_API_TOKEN`, and `RATE_LIMIT_IDENTITY_SALT` in Vercel Production and Preview. Generate the salt with a cryptographically secure RNG (at least 32 random bytes) and keep it stable across instances that share a quota. Quotas reset at midnight UTC using Redis server time.

@@ -1,0 +1,59 @@
+import { createHmac } from 'node:crypto';
+
+// Redis TIME defines the UTC day for every instance. The reservation and expiry
+// happen in the same script, including when an existing key crosses midnight.
+const RESERVE_DAILY = `
+local now = tonumber(redis.call('TIME')[1])
+local day = math.floor(now / 86400)
+local reset = (day + 1) * 86400
+local current = redis.call('HMGET', KEYS[1], 'day', 'count')
+local count = 0
+if tonumber(current[1]) == day then
+  count = tonumber(current[2])
+  if not count then return redis.error_reply('Invalid quota state') end
+end
+if count >= tonumber(ARGV[1]) then return {-1, reset} end
+count = count + 1
+redis.call('HSET', KEYS[1], 'day', day, 'count', count)
+redis.call('EXPIREAT', KEYS[1], reset)
+return {count, reset}
+`;
+
+export type QuotaReservation =
+  | { state: 'reserved'; count: number; resetTime: number }
+  | { state: 'exhausted'; resetTime: number }
+  | { state: 'unavailable' };
+
+export async function reserveUpstashQuota(identity: string, limit: number): Promise<QuotaReservation> {
+  const endpoint = process.env.UPSTASH_REDIS_KV_REST_API_URL;
+  const token = process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
+  const salt = process.env.RATE_LIMIT_IDENTITY_SALT;
+  if (!endpoint || !token || !salt || Buffer.byteLength(salt) < 32) return { state: 'unavailable' };
+
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+      return { state: 'unavailable' };
+    }
+    const key = 'thumbmaster:daily:v1:' + createHmac('sha256', salt).update(identity).digest('hex');
+    const response = await fetch(url, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(['EVAL', RESERVE_DAILY, '1', key, String(limit)]),
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!response.ok) return { state: 'unavailable' };
+    const payload = await response.json();
+    const [count, reset] = Array.isArray(payload?.result) && payload.result.length === 2 ? payload.result : [];
+    if (payload?.error || !Number.isSafeInteger(reset) || reset <= 0 || reset > 253402300799 ||
+        reset % 86400 !== 0 || (count !== -1 && (!Number.isSafeInteger(count) || count < 1 || count > limit))) {
+      return { state: 'unavailable' };
+    }
+    const resetTime = reset * 1000;
+    return count === -1 ? { state: 'exhausted', resetTime } : { state: 'reserved', count, resetTime };
+  } catch {
+    // Never log upstream response details or Redis configuration.
+    return { state: 'unavailable' };
+  }
+}
