@@ -2128,3 +2128,51 @@ test('Production fails closed on Redis failure or an invalid reply before model 
   assert.equal(redisCalls, 3);
   assert.equal(fetch.mock.calls.length, 3);
 });
+
+test('Preview quota logs only fixed failure codes and an eligible Vercel request ID', async (t) => {
+  configureMockRedis(t);
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  const log = t.mock.method(console, 'warn', () => {});
+  let caseName = '';
+  const upstream = t.mock.method(globalThis, 'fetch', async url => {
+    assert.match(String(url), /^https:\/\/redis-fixture\.invalid/);
+    switch (caseName) {
+      case 'auth': return new Response('fixture private upstream body', { status: 401 });
+      case 'http': return new Response('fixture private upstream body', { status: 503 });
+      case 'timeout': throw new DOMException('fixture private timeout detail', 'TimeoutError');
+      case 'transport': throw new Error('fixture private transport detail');
+      case 'command': return Response.json({ error: 'fixture private command detail' });
+      default: return new Response('not valid JSON');
+    }
+  });
+  const requestId = 'fra1:iad1::iad1::64s99-1796288628286-2d6d680d9c20';
+  const send = async (ip?: string, header = requestId) => {
+    const response = createResponse();
+    await handleAnalyzeThumbnailRequest({
+      method: 'POST', ip, headers: { 'x-vercel-id': header, 'x-forwarded-for': '192.0.2.47' },
+      body: { videoTitle: 'Fixture title never logged', videoTopic: 'Fixture topic never logged' },
+    }, response);
+    assert.equal(response.statusCode, 503);
+    assert.deepEqual(response.body, {
+      success: false, error: 'AI requests are temporarily unavailable. Please try again later.',
+    });
+  };
+  for (const [mode, reason] of [
+    ['auth', 'upstash_http_auth'], ['http', 'upstash_http_error'], ['timeout', 'upstash_timeout'],
+    ['transport', 'upstash_transport_error'], ['command', 'upstash_command_error'],
+    ['json', 'upstash_unexpected_response'],
+  ]) {
+    caseName = mode;
+    await send('192.0.2.37');
+    assert.deepEqual(log.mock.calls.at(-1)?.arguments, [JSON.stringify({ reason, requestId })]);
+  }
+  await send(undefined, 'untrusted header containing user data');
+  assert.deepEqual(log.mock.calls.at(-1)?.arguments, ['{"reason":"ip_unavailable"}']);
+  delete process.env.RATE_LIMIT_IDENTITY_SALT;
+  await send('192.0.2.37');
+  assert.deepEqual(log.mock.calls.at(-1)?.arguments, [JSON.stringify({ reason: 'config_missing', requestId })]);
+  process.env.RATE_LIMIT_IDENTITY_SALT = 'short';
+  await send('192.0.2.37');
+  assert.deepEqual(log.mock.calls.at(-1)?.arguments, [JSON.stringify({ reason: 'config_invalid', requestId })]);
+  assert.equal(upstream.mock.calls.length, 6);
+});

@@ -22,38 +22,74 @@ return {count, reset}
 export type QuotaReservation =
   | { state: 'reserved'; count: number; resetTime: number }
   | { state: 'exhausted'; resetTime: number }
-  | { state: 'unavailable' };
+  | { state: 'unavailable'; reason: QuotaFailureReason };
+
+type QuotaFailureReason =
+  | 'ip_unavailable'
+  | 'config_missing'
+  | 'config_invalid'
+  | 'upstash_http_auth'
+  | 'upstash_http_error'
+  | 'upstash_timeout'
+  | 'upstash_transport_error'
+  | 'upstash_command_error'
+  | 'upstash_unexpected_response';
 
 export async function reserveUpstashQuota(identity: string, limit: number): Promise<QuotaReservation> {
   const endpoint = process.env.UPSTASH_REDIS_KV_REST_API_URL;
   const token = process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
   const salt = process.env.RATE_LIMIT_IDENTITY_SALT;
-  if (!endpoint || !token || !salt || Buffer.byteLength(salt) < 32) return { state: 'unavailable' };
-
+  if (!endpoint || !token || !salt) return { state: 'unavailable', reason: 'config_missing' };
+  if (Buffer.byteLength(salt) < 32 || !token.trim() || /[\r\n]/.test(token)) {
+    return { state: 'unavailable', reason: 'config_invalid' };
+  }
+  let url: URL;
   try {
-    const url = new URL(endpoint);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-      return { state: 'unavailable' };
-    }
+    url = new URL(endpoint);
+  } catch {
+    return { state: 'unavailable', reason: 'config_invalid' };
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    return { state: 'unavailable', reason: 'config_invalid' };
+  }
+
+  const signal = AbortSignal.timeout(3500);
+  try {
     const key = 'thumbmaster:daily:v1:' + createHmac('sha256', salt).update(identity).digest('hex');
     const response = await fetch(url, {
       method: 'POST',
       redirect: 'error',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(['EVAL', RESERVE_DAILY, '1', key, String(limit)]),
-      signal: AbortSignal.timeout(3500),
+      signal,
     });
-    if (!response.ok) return { state: 'unavailable' };
-    const payload = await response.json();
+    if (!response.ok) {
+      return {
+        state: 'unavailable',
+        reason: response.status === 401 || response.status === 403 ? 'upstash_http_auth' : 'upstash_http_error',
+      };
+    }
+    let payload;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      if (error instanceof SyntaxError) return { state: 'unavailable', reason: 'upstash_unexpected_response' };
+      throw error;
+    }
+    if (payload?.error) return { state: 'unavailable', reason: 'upstash_command_error' };
     const [count, reset] = Array.isArray(payload?.result) && payload.result.length === 2 ? payload.result : [];
-    if (payload?.error || !Number.isSafeInteger(reset) || reset <= 0 || reset > 253402300799 ||
+    if (!Number.isSafeInteger(reset) || reset <= 0 || reset > 253402300799 ||
         reset % 86400 !== 0 || (count !== -1 && (!Number.isSafeInteger(count) || count < 1 || count > limit))) {
-      return { state: 'unavailable' };
+      return { state: 'unavailable', reason: 'upstash_unexpected_response' };
     }
     const resetTime = reset * 1000;
     return count === -1 ? { state: 'exhausted', resetTime } : { state: 'reserved', count, resetTime };
-  } catch {
-    // Never log upstream response details or Redis configuration.
-    return { state: 'unavailable' };
+  } catch (error) {
+    return {
+      state: 'unavailable',
+      reason: signal.aborted || (error instanceof Error && error.name === 'TimeoutError')
+        ? 'upstash_timeout'
+        : 'upstash_transport_error',
+    };
   }
 }

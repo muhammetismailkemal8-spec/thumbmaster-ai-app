@@ -903,7 +903,7 @@ function distributedQuotaRequired(): boolean {
 
 async function reserveDailyQuota(key: string, limit: number): Promise<QuotaReservation> {
   if (distributedQuotaRequired()) {
-    if (key.startsWith('ip:unknown-ip:')) return { state: 'unavailable' };
+    if (key.startsWith('ip:unknown-ip:')) return { state: 'unavailable', reason: 'ip_unavailable' };
     return reserveUpstashQuota(key, limit);
   }
   const resetTime = getNextMidnightUtc();
@@ -911,8 +911,13 @@ async function reserveDailyQuota(key: string, limit: number): Promise<QuotaReser
   return record ? { state: 'reserved', ...record } : { state: 'exhausted', resetTime };
 }
 
-function rejectQuota(res: any, reservation: Exclude<QuotaReservation, { state: 'reserved' }>, limit: number) {
+function rejectQuota(req: any, res: any, reservation: Exclude<QuotaReservation, { state: 'reserved' }>, limit: number) {
   if (reservation.state === 'unavailable') {
+    const header = process.env.VERCEL === '1' ? req.headers?.['x-vercel-id'] : undefined;
+    const requestId = typeof header === 'string' &&
+      /^(?:[a-z]{3}\d::?){1,4}[a-z0-9]{3,12}-\d{10,16}-[a-f0-9]{6,24}$/i.test(header)
+      ? header : undefined;
+    console.warn(JSON.stringify({ reason: reservation.reason, requestId }));
     return res.status(503).json({ success: false, error: 'AI requests are temporarily unavailable. Please try again later.' });
   }
   const retryAfter = Math.max(1, Math.ceil((reservation.resetTime - Date.now()) / 1000));
@@ -1215,7 +1220,7 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     }
 
     const record = await reserveDailyQuota(key, allowedLimit);
-    if (record.state !== 'reserved') return rejectQuota(res, record, allowedLimit);
+    if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
     const ai = getGenAIClient();
 
     const systemInstruction = `You are a professional YouTube visual design director and thumbnail diagnostic analyst.
@@ -2386,7 +2391,7 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     const customStyle = styleCheck.sanitized;
 
     const record = await reserveDailyQuota(key, allowedLimit);
-    if (record.state !== 'reserved') return rejectQuota(res, record, allowedLimit);
+    if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
     const ai = getGenAIClient();
 
     const systemInstruction = `You are the world's top YouTube Thumbnail Design Director, CTR expert, and AI Prompt Engineer.
