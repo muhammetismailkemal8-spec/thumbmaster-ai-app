@@ -901,8 +901,14 @@ function distributedQuotaRequired(): boolean {
     (process.env.VERCEL === '1' && process.env.VERCEL_ENV !== 'development');
 }
 
-async function reserveDailyQuota(key: string, limit: number): Promise<QuotaReservation> {
-  if (distributedQuotaRequired()) {
+function isQaBranchPreview(): boolean {
+  return process.env.VERCEL === '1' &&
+    process.env.VERCEL_ENV === 'preview' &&
+    process.env.VERCEL_GIT_COMMIT_REF === 'feature/thumbnail-qa-revision';
+}
+
+async function reserveDailyQuota(key: string, limit: number, localPreview = false): Promise<QuotaReservation> {
+  if (!localPreview && distributedQuotaRequired()) {
     if (key.startsWith('ip:unknown-ip:')) return { state: 'unavailable', reason: 'ip_unavailable' };
     return reserveUpstashQuota(key, limit);
   }
@@ -1220,7 +1226,13 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     }
 
     const ai = getGenAIClient();
-    const record = await reserveDailyQuota(key, allowedLimit);
+    const localPreview = isQaBranchPreview();
+    if (localPreview) {
+      // All callers share one small allowance per warm Preview function instance.
+      key = 'preview:analyze-thumbnail';
+      allowedLimit = 5;
+    }
+    const record = await reserveDailyQuota(key, allowedLimit, localPreview);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
 
     const systemInstruction = `You are a professional YouTube visual design director and thumbnail diagnostic analyst.

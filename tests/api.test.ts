@@ -2252,3 +2252,39 @@ test('missing Gemini configuration stops analysis without reserving Redis quota'
   assert.match(JSON.stringify(res.body), /Server Configuration Error/);
   assert.equal(fetch.mock.calls.length, 0);
 });
+
+test('QA branch Preview reaches Gemini without Redis and shares five reservations across callers per instance', async (t) => {
+  configureMockRedis(t);
+  const branch = process.env.VERCEL_GIT_COMMIT_REF;
+  process.env.VERCEL_GIT_COMMIT_REF = 'feature/thumbnail-qa-revision';
+  t.after(() => {
+    if (branch === undefined) delete process.env.VERCEL_GIT_COMMIT_REF;
+    else process.env.VERCEL_GIT_COMMIT_REF = branch;
+  });
+  delete process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN;
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  const fetch = t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(new URL(String(url)).hostname, 'generativelanguage.googleapis.com');
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] });
+  });
+  const submit = async (i: number) => {
+    const res = createResponse();
+    await handleAnalyzeThumbnailRequest({
+      method: 'POST', ip: '192.0.2.' + i,
+      body: { videoTitle: 'Example', videoTopic: 'Example', imageBase64: 'data:image/png;base64,' + fixturePng },
+    }, res);
+    return res;
+  };
+  const results = await Promise.all([1, 2, 3, 4, 5, 6].map(submit));
+  assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 200, 200, 200, 200, 429]);
+  const success = results.find(r => r.statusCode === 200)!;
+  assert.equal((success.body as any).quota.limit, 5);
+  assert.ok(Array.isArray((success.body as any).data.qaFindings));
+  process.env.VERCEL_GIT_COMMIT_REF = 'some-other-branch';
+  assert.equal((await submit(7)).statusCode, 503);
+  process.env.VERCEL_GIT_COMMIT_REF = 'feature/thumbnail-qa-revision';
+  process.env.VERCEL_ENV = 'production';
+  delete process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
+  assert.equal((await submit(8)).statusCode, 503);
+  assert.equal(fetch.mock.calls.length, 5);
+});
