@@ -36,8 +36,11 @@ type QuotaFailureReason =
   | 'upstash_unexpected_response';
 
 export async function reserveUpstashQuota(identity: string, limit: number): Promise<QuotaReservation> {
-  const endpoint = process.env.UPSTASH_REDIS_KV_REST_API_URL;
-  const token = process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
+  const preview = process.env.VERCEL_ENV === 'preview';
+  // Keep Preview on its own Redis resource and never mix credentials.
+  const [endpoint, token] = preview
+    ? [process.env.THUMBMASTER_QUOTA_REDIS_REST_URL, process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN]
+    : [process.env.UPSTASH_REDIS_KV_REST_API_URL, process.env.UPSTASH_REDIS_KV_REST_API_TOKEN];
   const salt = process.env.RATE_LIMIT_IDENTITY_SALT;
   if (!endpoint || !token || !salt) return { state: 'unavailable', reason: 'config_missing' };
   if (Buffer.byteLength(salt) < 32 || !token.trim() || /[\r\n]/.test(token)) {

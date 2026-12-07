@@ -2054,8 +2054,10 @@ function configureMockRedis(t: TestContext) {
   t.mock.method(console, 'warn', () => {});
   const values = {
     VERCEL: '1', VERCEL_ENV: 'preview', NODE_ENV: 'production',
-    UPSTASH_REDIS_KV_REST_API_URL: 'https://redis-fixture.invalid',
-    UPSTASH_REDIS_KV_REST_API_TOKEN: 'mock-only', RATE_LIMIT_IDENTITY_SALT: 'mock-only-test-salt-not-for-deployment',
+    THUMBMASTER_QUOTA_REDIS_REST_URL: 'https://redis-fixture.invalid',
+    THUMBMASTER_QUOTA_REDIS_REST_TOKEN: 'preview-mock-only',
+    UPSTASH_REDIS_KV_REST_API_URL: 'https://legacy-fixture.invalid',
+    UPSTASH_REDIS_KV_REST_API_TOKEN: 'production-mock-only', RATE_LIMIT_IDENTITY_SALT: 'mock-only-test-salt-not-for-deployment',
     GEMINI_API_KEY: 'mock-only',
   };
   for (const [name, value] of Object.entries(values)) {
@@ -2111,7 +2113,7 @@ test('Production fails closed on Redis failure or an invalid reply before model 
   let mode = 'network';
   let redisCalls = 0;
   const fetch = t.mock.method(globalThis, 'fetch', async (url) => {
-    assert.match(String(url), /^https:\/\/redis-fixture\.invalid/);
+    assert.match(String(url), /^https:\/\/legacy-fixture\.invalid/);
     redisCalls++;
     if (mode === 'network') throw new Error('private fixture detail');
     if (mode === 'http') return new Response(null, { status: 503 });
@@ -2123,7 +2125,7 @@ test('Production fails closed on Redis failure or an invalid reply before model 
       method: 'POST', ip: '192.0.2.32', body: { videoTitle: 'Example', videoTopic: 'Example' },
     }, response);
     assert.equal(response.statusCode, 503);
-    assert.doesNotMatch(JSON.stringify(response.body), /private fixture detail|redis-fixture/);
+    assert.doesNotMatch(JSON.stringify(response.body), /private fixture detail|legacy-fixture/);
   }
   assert.equal(redisCalls, 3);
   assert.equal(fetch.mock.calls.length, 3);
@@ -2175,4 +2177,41 @@ test('Preview quota logs only fixed failure codes and an eligible Vercel request
   await send('192.0.2.37');
   assert.deepEqual(log.mock.calls.at(-1)?.arguments, [JSON.stringify({ reason: 'config_invalid', requestId })]);
   assert.equal(upstream.mock.calls.length, 6);
+});
+
+test('Preview uses its own Redis credential pair and stops before Redis or Gemini when either variable is missing', async (t) => {
+  configureMockRedis(t);
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  const originalUrl = process.env.THUMBMASTER_QUOTA_REDIS_REST_URL;
+  const originalToken = process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('No upstream call expected'));
+  for (const [url, token] of [[undefined, originalToken], [originalUrl, undefined], [undefined, undefined]]) {
+    if (url === undefined) delete process.env.THUMBMASTER_QUOTA_REDIS_REST_URL;
+    else process.env.THUMBMASTER_QUOTA_REDIS_REST_URL = url;
+    if (token === undefined) delete process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN;
+    else process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN = token;
+    const response = createResponse();
+    await handleAnalyzeThumbnailRequest({
+      method: 'POST', ip: '192.0.2.39', body: { videoTitle: 'Fixture title', videoTopic: 'Fixture topic' },
+    }, response);
+    assert.equal(response.statusCode, 503);
+  }
+  assert.equal(fetch.mock.calls.length, 0);
+});
+
+test('Redis endpoint and authorization stay paired when both environments have credentials', async (t) => {
+  configureMockRedis(t);
+  const { reserveUpstashQuota } = await import('../api/_upstash-quota.js');
+  const destinations: Array<[string, string | null]> = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    destinations.push([new URL(String(url)).hostname, new Headers(options?.headers).get('Authorization')]);
+    return Response.json({ result: [1, 20002 * 86400] });
+  });
+  assert.equal((await reserveUpstashQuota('fixture', 30)).state, 'reserved');
+  process.env.VERCEL_ENV = 'production';
+  assert.equal((await reserveUpstashQuota('fixture', 30)).state, 'reserved');
+  assert.deepEqual(destinations, [
+    ['redis-fixture.invalid', 'Bearer preview-mock-only'],
+    ['legacy-fixture.invalid', 'Bearer production-mock-only'],
+  ]);
 });
