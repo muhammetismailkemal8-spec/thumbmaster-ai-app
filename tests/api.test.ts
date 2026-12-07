@@ -2139,7 +2139,8 @@ test('Preview quota logs only fixed failure codes and an eligible Vercel request
   const upstream = t.mock.method(globalThis, 'fetch', async url => {
     assert.match(String(url), /^https:\/\/redis-fixture\.invalid/);
     switch (caseName) {
-      case 'auth': return new Response('fixture private upstream body', { status: 401 });
+      case 'unauthorized': return new Response('fixture private upstream body', { status: 401 });
+      case 'forbidden': return new Response('fixture private upstream body', { status: 403 });
       case 'http': return new Response('fixture private upstream body', { status: 503 });
       case 'timeout': throw new DOMException('fixture private timeout detail', 'TimeoutError');
       case 'transport': throw new Error('fixture private transport detail');
@@ -2159,14 +2160,14 @@ test('Preview quota logs only fixed failure codes and an eligible Vercel request
       success: false, error: 'AI requests are temporarily unavailable. Please try again later.',
     });
   };
-  for (const [mode, reason] of [
-    ['auth', 'upstash_http_auth'], ['http', 'upstash_http_error'], ['timeout', 'upstash_timeout'],
+  for (const [mode, reason, upstreamStatus] of [
+    ['unauthorized', 'upstash_http_auth', 401], ['forbidden', 'upstash_http_auth', 403], ['http', 'upstash_http_error'], ['timeout', 'upstash_timeout'],
     ['transport', 'upstash_transport_error'], ['command', 'upstash_command_error'],
     ['json', 'upstash_unexpected_response'],
-  ]) {
+  ] as const) {
     caseName = mode;
     await send('192.0.2.37');
-    assert.deepEqual(log.mock.calls.at(-1)?.arguments, [JSON.stringify({ reason, requestId })]);
+    assert.deepEqual(log.mock.calls.at(-1)?.arguments, [JSON.stringify({ reason, requestId, upstreamStatus })]);
   }
   await send(undefined, 'untrusted header containing user data');
   assert.deepEqual(log.mock.calls.at(-1)?.arguments, ['{"reason":"ip_unavailable"}']);
@@ -2176,7 +2177,7 @@ test('Preview quota logs only fixed failure codes and an eligible Vercel request
   process.env.RATE_LIMIT_IDENTITY_SALT = 'short';
   await send('192.0.2.37');
   assert.deepEqual(log.mock.calls.at(-1)?.arguments, [JSON.stringify({ reason: 'config_invalid', requestId })]);
-  assert.equal(upstream.mock.calls.length, 6);
+  assert.equal(upstream.mock.calls.length, 7);
 });
 
 test('Preview uses its own Redis credential pair and stops before Redis or Gemini when either variable is missing', async (t) => {

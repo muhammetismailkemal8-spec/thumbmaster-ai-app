@@ -22,7 +22,7 @@ return {count, reset}
 export type QuotaReservation =
   | { state: 'reserved'; count: number; resetTime: number }
   | { state: 'exhausted'; resetTime: number }
-  | { state: 'unavailable'; reason: QuotaFailureReason };
+  | { state: 'unavailable'; reason: QuotaFailureReason; upstreamStatus?: 401 | 403 };
 
 type QuotaFailureReason =
   | 'ip_unavailable'
@@ -66,12 +66,10 @@ export async function reserveUpstashQuota(identity: string, limit: number): Prom
       body: JSON.stringify(['EVAL', RESERVE_DAILY, '1', key, String(limit)]),
       signal,
     });
-    if (!response.ok) {
-      return {
-        state: 'unavailable',
-        reason: response.status === 401 || response.status === 403 ? 'upstash_http_auth' : 'upstash_http_error',
-      };
+    if (response.status === 401 || response.status === 403) {
+      return { state: 'unavailable', reason: 'upstash_http_auth', upstreamStatus: response.status };
     }
+    if (!response.ok) return { state: 'unavailable', reason: 'upstash_http_error' };
     let payload;
     try {
       payload = await response.json();
