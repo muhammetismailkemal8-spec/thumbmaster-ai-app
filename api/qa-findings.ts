@@ -259,13 +259,13 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
   return [...findings.values()].sort((a, b) => compareText(a.id, b.id));
 }
 
-export function getAnalyzeQaFindings(input: LegacyQaInput, adapt = adaptLegacyQaFindings): QaFinding[] {
+export function getAnalyzeQaFindings(input: LegacyQaInput, adapt = adaptLegacyQaFindings): QaFinding[] | null {
   try {
     const findings = adapt(input);
     if (!validateQaFindings(findings)) throw new Error('Invalid QA findings');
     return findings;
   } catch (error) {
     console.error('Failed to adapt QA findings in analyze-thumbnail.');
-    return [];
+    return null;
   }
 }

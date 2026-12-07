@@ -1130,12 +1130,13 @@ test('QA preserves legacy data and leaves the adapter input intact', async (t) =
   assert.deepEqual(legacy, legacyWithoutImage);
 });
 
-test('QA logs adapter failures and returns an empty array', (t) => {
+test('QA distinguishes adapter failures from a valid empty result', (t) => {
   const log = t.mock.method(console, 'error', () => {});
   const failure = new Error('Adapter failure');
   const input = { hasImage: true, contradictions: [numericContradiction] };
-  assert.deepEqual(getAnalyzeQaFindings(input, () => { throw failure; }), []);
-  assert.deepEqual(getAnalyzeQaFindings(input, () => [{}] as never), []);
+  assert.deepEqual(getAnalyzeQaFindings(input, () => { throw failure; }), null);
+  assert.deepEqual(getAnalyzeQaFindings(input, () => [{}] as never), null);
+  assert.deepEqual(getAnalyzeQaFindings(input, () => []), []);
   assert.equal(log.mock.calls.length, 2);
   assert.deepEqual(log.mock.calls[0].arguments, ['Failed to adapt QA findings in analyze-thumbnail.']);
 });
@@ -1922,6 +1923,9 @@ test('streamed request size uses bytes and rejects above the same parser limit',
 
 test('deployed runtime rejects paid analysis before invoking Gemini when shared quota is absent', async (t) => {
   const { handleAnalyzeThumbnailRequest, handleGenerateThumbnailConceptRequest } = await import('../api/_lib.js');
+  const originalKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'mock-only';
+  t.after(() => { if (originalKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = originalKey; });
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   t.after(() => { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous; });
@@ -2231,4 +2235,20 @@ test('Preview Redis accepts a copied Bearer prefix once and fails closed for mal
     assert.deepEqual(await reserveUpstashQuota('fixture', 30), { state: 'unavailable', reason: 'config_invalid' });
   }
   assert.equal(upstream.mock.calls.length, 1);
+});
+
+test('missing Gemini configuration stops analysis without reserving Redis quota', async (t) => {
+  configureMockRedis(t);
+  delete process.env.GEMINI_API_KEY;
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('No upstream request expected'));
+  const res = createResponse();
+  await handleAnalyzeThumbnailRequest({
+    method: 'POST',
+    ip: '192.0.2.42',
+    body: { videoTitle: 'Synthetic title', videoTopic: 'Synthetic topic' },
+  }, res);
+  assert.equal(res.statusCode, 500);
+  assert.match(JSON.stringify(res.body), /Server Configuration Error/);
+  assert.equal(fetch.mock.calls.length, 0);
 });

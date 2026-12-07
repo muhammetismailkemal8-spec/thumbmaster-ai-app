@@ -316,6 +316,7 @@ export interface AnalysisResult {
   prioritizedImprovements?: PrioritizedImprovement[];
   revisionPlan?: ThumbnailRevisionPlan;
   qaFindings?: QaFinding[];
+  qaFindingsUnavailable?: boolean;
   viewerInstinct?: ViewerInstinctObservation[];
   scoringFormula?: string;
 

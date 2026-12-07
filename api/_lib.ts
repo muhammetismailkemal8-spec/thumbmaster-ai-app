@@ -930,7 +930,7 @@ function rejectQuota(req: any, res: any, reservation: Exclude<QuotaReservation, 
 }
 
 export function getGenAIClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY environment variable is missing on the server.');
   }
@@ -1219,9 +1219,9 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       });
     }
 
+    const ai = getGenAIClient();
     const record = await reserveDailyQuota(key, allowedLimit);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
-    const ai = getGenAIClient();
 
     const systemInstruction = `You are a professional YouTube visual design director and thumbnail diagnostic analyst.
 Your task is to provide an objective, transparent, and defensible heuristic assessment of the provided video title and thumbnail.
@@ -2239,13 +2239,14 @@ Category / Niche: "${category || 'General'}"`;
       }
     }
 
-    const qaFindings = getAnalyzeQaFindings({
+    const adaptedQaFindings = getAnalyzeQaFindings({
       hasImage: Boolean(parsedImage),
       contradictions: modelContradictions,
       structuredExtraction: parsedData.structuredExtraction,
       revisionPlan: parsedData.revisionPlan,
     });
 
+    const qaFindings = adaptedQaFindings ?? [];
     const viewerInstinct = parsedImage
       ? normalizeViewerInstinct(parsedData.viewerInstinct, parsedData.structuredExtraction, qaFindings)
       : [];
@@ -2263,7 +2264,10 @@ Category / Niche: "${category || 'General'}"`;
 
     return res.status(200).json({
       success: true,
-      data: { ...parsedData, qaFindings, viewerInstinct },
+      data: {
+        ...parsedData, qaFindings, viewerInstinct,
+        ...(adaptedQaFindings === null ? { qaFindingsUnavailable: true } : {}),
+      },
       quota: {
         remaining,
         limit: allowedLimit,
@@ -2390,9 +2394,9 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     const emotionGoal = emotionCheck.sanitized;
     const customStyle = styleCheck.sanitized;
 
+    const ai = getGenAIClient();
     const record = await reserveDailyQuota(key, allowedLimit);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
-    const ai = getGenAIClient();
 
     const systemInstruction = `You are the world's top YouTube Thumbnail Design Director, CTR expert, and AI Prompt Engineer.
 Your task is to analyze the video title and topic to create a directly actionable, professional thumbnail design (AI Thumbnail Blueprint).

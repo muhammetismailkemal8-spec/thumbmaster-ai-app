@@ -81,6 +81,7 @@ export const englishTranslations = {
   viewerInstinctNoChange: 'No change recommended from these observations.',
   qaFindingsTitle: 'QA Findings',
   qaEmpty: 'No verified QA findings are available.',
+  qaUnavailable: 'AI QA findings could not be generated for this report.',
   qaStatuses: { critical: 'Critical', warning: 'Warning', info: 'Info', passed: 'Passed' },
   qaCheckTypes: {
     rule_on_ai_evidence: 'Rule applied to AI-inferred values',

@@ -89,10 +89,15 @@ function AnalysisOverviewBanner({ data }: { data: AnalysisResult }) {
 
         <section aria-labelledby="qa-findings-title" className="relative mt-6 space-y-4 border-t border-slate-800 pt-5">
           <h2 id="qa-findings-title" className="text-lg font-bold text-white">{t.qaFindingsTitle}</h2>
+          {data.qaFindingsUnavailable && (
+            <p className="text-sm text-amber-300">{t.qaUnavailable}</p>
+          )}
           {groups.every(group => group.findings.length === 0) ? (
-            <p className="rounded-lg border border-slate-700 bg-slate-950/60 p-4 text-sm text-slate-300">
-              {t.qaEmpty}
-            </p>
+            !data.qaFindingsUnavailable && (
+              <p className="rounded-lg border border-slate-700 bg-slate-950/60 p-4 text-sm text-slate-300">
+                {t.qaEmpty}
+              </p>
+            )
           ) : (
             <>
               <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
