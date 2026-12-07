@@ -319,7 +319,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {data.colorPalette?.map((col, idx) => (
+              {data.colorPalette.map((col, idx) => (
                 <div key={idx} className="bg-slate-900 p-3 rounded-lg border border-slate-800 flex items-center space-x-2">
                   <div className="w-6 h-6 rounded border border-white/20" style={{ backgroundColor: col.hex }} />
                   <span className="font-mono text-xs font-bold">{col.hex}</span>
@@ -526,7 +526,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
         </h3>
 
         <div className="space-y-3">
-          {data.compositionSteps?.map((step, idx) => (
+          {data.compositionSteps.map((step, idx) => (
             <div key={idx} className="flex items-start space-x-3 bg-slate-950 p-4 rounded-xl border border-slate-800">
               <span className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-400 font-bold text-xs flex items-center justify-center shrink-0">
                 {idx + 1}
@@ -544,7 +544,7 @@ export const ConceptGuideView: React.FC<ConceptGuideViewProps> = ({
           <span>{t.altTitlesTitle}</span>
         </h4>
         <ul className="space-y-2">
-          {data.titleVariants?.map((title, idx) => (
+          {data.titleVariants.map((title, idx) => (
             <li key={idx} className="text-xs sm:text-sm text-slate-200 bg-slate-950 p-3 rounded-lg border border-slate-800 font-medium">
               "{title}"
             </li>

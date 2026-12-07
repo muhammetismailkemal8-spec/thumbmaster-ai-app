@@ -96,7 +96,6 @@ export interface VideoInput {
   category: string;
   hasOwnThumbnail: boolean;
   thumbnailImage: string | null; // Base64
-  imageMeasurementFindings?: QaFinding[];
   emotionGoal?: string;
   customStyle?: string;
 }
@@ -226,78 +225,6 @@ export interface ThumbnailRevisionPlan {
   adjustDirectives: ActionableDirective[];
 }
 
-export const AI_QA_CATEGORIES = [
-  'topic_mismatch',
-  'category_mismatch',
-  'audience_mismatch',
-  'numeric_conflict',
-  'brand_conflict',
-  'model_conflict',
-  'person_mismatch',
-  'emotional_conflict',
-  'adjective_polarity_conflict',
-  'language_mismatch',
-  'directive_conflict',
-] as const;
-
-export const QA_IMAGE_MEASUREMENT_CATEGORIES = [
-  'image_dimensions', 'image_aspect_ratio', 'image_format', 'image_file_size',
-] as const;
-export const QA_CATEGORIES = [...AI_QA_CATEGORIES, ...QA_IMAGE_MEASUREMENT_CATEGORIES] as const;
-export type QaImageMeasurementCategory = (typeof QA_IMAGE_MEASUREMENT_CATEGORIES)[number];
-export type QaCategory = (typeof QA_CATEGORIES)[number];
-
-// Estimated coordinates relative to the image, with the origin at its top-left.
-export interface QaRegion {
-  kind: 'estimated';
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface QaEvidence {
-  source: 'title' | 'thumbnail' | 'revision_plan' | 'source_image' | 'processed_image';
-  provenance: 'ai_inferred' | 'revision_plan' | 'browser_image';
-  value: string;
-  region?: QaRegion;
-}
-
-export type QaCheckType = 'rule_on_ai_evidence' | 'ai_assessment' | 'revision_plan_rule' | 'browser_image_measurement';
-
-export interface QaFinding {
-  checkType: QaCheckType;
-  /** Unique within the report. Saved progress is scoped separately by report ID. */
-  id: string;
-  /** Optional for reports saved before rule keys were introduced. */
-  ruleKey?: string;
-  /** Stable for the same rule target, independent of display text and region geometry. */
-  fingerprint: string;
-  category: QaCategory;
-  severity: ContradictionItem['severity'] | 'passed';
-  action?: 'NO_CHANGE';
-  measurement?: { rule: string; threshold?: string };
-  confidence: 'high' | 'medium';
-  description: string;
-  evidence: QaEvidence[];
-}
-
-export interface RevisionProgress {
-  findingId: string;
-  completed: boolean;
-}
-
-export const VIEWER_INSTINCT_KINDS = [
-  'face', 'expression', 'threat', 'curiosity', 'status', 'reward', 'unexpected',
-] as const;
-
-export interface ViewerInstinctObservation {
-  kind: (typeof VIEWER_INSTINCT_KINDS)[number];
-  source: 'visible_object' | 'thumbnail_text';
-  evidence: string;
-  suggestion?: 'increase_visibility';
-}
-
 export interface AnalysisResult {
   id?: string;
   timestamp?: number;
@@ -315,8 +242,6 @@ export interface AnalysisResult {
   perceptionAnalysis?: PerceptionManagementDetails;
   prioritizedImprovements?: PrioritizedImprovement[];
   revisionPlan?: ThumbnailRevisionPlan;
-  qaFindings?: QaFinding[];
-  viewerInstinct?: ViewerInstinctObservation[];
   scoringFormula?: string;
 
   // 5 Category Scores

@@ -1,19 +1,18 @@
 import express from 'express';
 import path from 'path';
 import helmet from 'helmet';
+import { createServer as createViteServer } from 'vite';
 import {
   handleAnalyzeThumbnailRequest,
   handleGenerateThumbnailConceptRequest,
   handleCors,
-  MAX_JSON_BYTES,
 } from './api/_lib.js';
 
 const app = express();
 const PORT = 3000;
 
-// Set only on deployments with a known and enforced proxy path.
-const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
-if (Number.isInteger(trustedProxyHops) && trustedProxyHops > 0) app.set('trust proxy', trustedProxyHops);
+// Trust reverse proxy for accurate client IP identification
+app.set('trust proxy', 1);
 
 // ============================================================================
 // 1. SECURITY HEADERS (Helmet)
@@ -41,7 +40,8 @@ app.use('/api/', (req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: MAX_JSON_BYTES, inflate: false }));
+// JSON Body Parser with explicit size limit (max 15MB for base64 thumbnails)
+app.use(express.json({ limit: '15mb' }));
 
 // ============================================================================
 // 3. API ENDPOINTS (Shared with Vercel Serverless Handlers)
@@ -76,17 +76,17 @@ app.all(/^\/api(?:\/.*)?$/, (_req, res) => {
 // 4. GLOBAL ERROR HANDLER
 // ============================================================================
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  if (res.headersSent) return _next(new Error('Request failed after headers were sent.'));
+  console.error('Unhandled server error:', err);
 
-  const status = err?.status === 415 ? 415 : err?.status === 413 ? 413 : err?.status === 400 ? 400 : 500;
-  if (status === 500) console.error('Unhandled server request error.');
-  const messages = {
-    400: 'Invalid JSON body in request.',
-    413: 'Request payload too large.',
-    415: 'Unsupported request encoding or media type.',
-    500: 'Internal Server Error. Please try again later.',
-  };
-  return res.status(status).json({ success: false, error: messages[status] });
+  if (res.headersSent) {
+    return;
+  }
+
+  const isProd = process.env.NODE_ENV === 'production';
+  return res.status(err.status || 500).json({
+    success: false,
+    error: isProd ? 'Internal Server Error. Please try again later.' : (err.message || 'Unknown server error'),
+  });
 });
 
 // ============================================================================
@@ -94,8 +94,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 // ============================================================================
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer } = await import('vite');
-    const vite = await createServer({
+    const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });

@@ -1,6 +1,6 @@
 import React from 'react';
 import { SavedAudit } from '../types';
-import { History, Trash2, ArrowRight } from 'lucide-react';
+import { History, Trash2, ArrowRight, Award } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
 interface HistoryViewProps {
@@ -73,8 +73,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   <h3 className="text-sm font-bold text-white line-clamp-1 mt-0.5">"{audit.videoTitle}"</h3>
                 </div>
 
-                {audit.concept && !audit.analysis && (
-                  <span className="text-xs text-amber-300">{t.savedConcept}</span>
+                {audit.ctrScore !== undefined && (
+                  <div className="flex items-center space-x-1 bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-800 shrink-0">
+                    <Award className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="text-xs font-bold text-white">{audit.ctrScore}/100</span>
+                  </div>
                 )}
               </div>
 
@@ -101,7 +104,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 onClick={() => onSelectAudit(audit)}
                 className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-semibold flex items-center space-x-1 transition-colors cursor-pointer"
               >
-                <span>{audit.analysis ? t.btnOpenReport : t.openSavedConcept}</span>
+                <span>{t.btnOpenReport}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
