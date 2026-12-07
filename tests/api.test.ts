@@ -2216,3 +2216,19 @@ test('Redis endpoint and authorization stay paired when both environments have c
     ['legacy-fixture.invalid', 'Bearer production-mock-only'],
   ]);
 });
+
+test('Preview Redis accepts a copied Bearer prefix once and fails closed for malformed credentials', async (t) => {
+  configureMockRedis(t);
+  const { reserveUpstashQuota } = await import('../api/_upstash-quota.js');
+  const upstream = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer fixture-token');
+    return Response.json({ result: [1, 20002 * 86400] });
+  });
+  process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN = ' Bearer fixture-token ';
+  assert.equal((await reserveUpstashQuota('fixture', 30)).state, 'reserved');
+  for (const token of ['Bearer Bearer fixture-token', '"fixture-token"', 'fixture\ntoken']) {
+    process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN = token;
+    assert.deepEqual(await reserveUpstashQuota('fixture', 30), { state: 'unavailable', reason: 'config_invalid' });
+  }
+  assert.equal(upstream.mock.calls.length, 1);
+});

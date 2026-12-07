@@ -38,12 +38,15 @@ type QuotaFailureReason =
 export async function reserveUpstashQuota(identity: string, limit: number): Promise<QuotaReservation> {
   const preview = process.env.VERCEL_ENV === 'preview';
   // Keep Preview on its own Redis resource and never mix credentials.
-  const [endpoint, token] = preview
+  const [endpoint, configuredToken] = preview
     ? [process.env.THUMBMASTER_QUOTA_REDIS_REST_URL, process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN]
     : [process.env.UPSTASH_REDIS_KV_REST_API_URL, process.env.UPSTASH_REDIS_KV_REST_API_TOKEN];
   const salt = process.env.RATE_LIMIT_IDENTITY_SALT;
-  if (!endpoint || !token || !salt) return { state: 'unavailable', reason: 'config_missing' };
-  if (Buffer.byteLength(salt) < 32 || !token.trim() || /[\r\n]/.test(token)) {
+  if (!endpoint || !configuredToken || !salt) return { state: 'unavailable', reason: 'config_missing' };
+  // Accept a token copied from an Authorization example without adding Bearer twice.
+  const token = configuredToken.trim().replace(/^Bearer[ \t]+/i, '');
+  if (Buffer.byteLength(salt) < 32 || /[\r\n]/.test(configuredToken) ||
+      !/^[A-Za-z0-9._~+/-]+=*$/.test(token)) {
     return { state: 'unavailable', reason: 'config_invalid' };
   }
   let url: URL;
