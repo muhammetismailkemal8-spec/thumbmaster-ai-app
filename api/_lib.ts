@@ -1,5 +1,12 @@
+import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
+import { matchesImageContainer } from './_image-structure.js';
+import { modelResponseFitsBudget, validModelObject } from './_model-response.js';
+import { isIP } from 'node:net';
+import { normalizeViewerInstinct } from '../src/utils/viewer-instinct.js';
+import { VIEWER_INSTINCT_KINDS } from '../src/types.js';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { getAnalyzeQaFindings } from './qa-findings.js';
 import { executeMultiStageThumbnailPromptPipeline } from './thumbnail-prompt-pipeline.js';
 
 /**
@@ -18,6 +25,7 @@ export interface AuthUser {
   id: string;
   email?: string;
   tier?: 'free' | 'pro';
+  conceptBeta?: boolean;
 }
 
 export interface RateLimitRecord {
@@ -33,6 +41,7 @@ export interface RateLimitStore {
 
 class InMemoryRateLimitStore implements RateLimitStore {
   private store = new Map<string, RateLimitRecord>();
+  private cleanupAt = 0;
 
   get(key: string): RateLimitRecord | undefined {
     return this.store.get(key);
@@ -46,7 +55,7 @@ class InMemoryRateLimitStore implements RateLimitStore {
     const existing = this.store.get(key);
     const now = Date.now();
 
-    if (!existing || now > existing.resetTime) {
+    if (!existing || now >= existing.resetTime) {
       const newRecord: RateLimitRecord = { count: 1, resetTime };
       this.store.set(key, newRecord);
       return newRecord;
@@ -57,10 +66,20 @@ class InMemoryRateLimitStore implements RateLimitStore {
     return existing;
   }
 
+  reserve(key: string, limit: number, resetTime: number): RateLimitRecord | undefined {
+    if (Date.now() >= this.cleanupAt) {
+      this.cleanup();
+      this.cleanupAt = resetTime;
+    }
+    const existing = this.get(key);
+    if (existing && Date.now() < existing.resetTime && existing.count >= limit) return undefined;
+    return this.increment(key, resetTime);
+  }
+
   cleanup(): void {
     const now = Date.now();
     for (const [key, record] of this.store.entries()) {
-      if (now > record.resetTime) {
+      if (now >= record.resetTime) {
         this.store.delete(key);
       }
     }
@@ -118,7 +137,7 @@ export function getSupabase(): SupabaseClient | null {
 }
 
 export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: AuthUser; error?: string }> {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
     return { user: undefined };
   }
 
@@ -138,18 +157,19 @@ export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: Au
       return { error: 'Unauthorized: Invalid or expired authentication token.' };
     }
 
-    const userMetadata = data.user.user_metadata || {};
-    const tier: 'free' | 'pro' = userMetadata.tier === 'pro' ? 'pro' : 'free';
+    const appMetadata = data.user.app_metadata || {};
+    const tier: 'free' | 'pro' = appMetadata.tier === 'pro' ? 'pro' : 'free';
 
     return {
       user: {
         id: data.user.id,
         email: data.user.email,
         tier,
+        ...(appMetadata.thumbnail_concept_beta === true ? { conceptBeta: true } : {}),
       },
     };
   } catch (err) {
-    console.error('Supabase authentication error:', err);
+    console.error('Supabase authentication failed.');
     return { error: 'Unauthorized: Failed to authenticate token.' };
   }
 }
@@ -167,20 +187,23 @@ export function handleCors(req: any, res: any): boolean {
   if (origin) {
     let originHost = '';
     try {
-      originHost = new URL(origin).host;
+      const parsedOrigin = new URL(origin);
+      if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+        res.status(400).json({ success: false, error: 'Invalid request origin.' });
+        return true;
+      }
+      originHost = parsedOrigin.host;
     } catch {
       res.status(400).json({ success: false, error: 'Invalid request origin.' });
       return true;
     }
 
-    const requestHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim();
+    const requestHost = String(req.headers?.host || '').split(',')[0].trim();
     const isSameOrigin = Boolean(requestHost && originHost === requestHost);
     const isConfiguredOrigin = configuredOrigins.includes(origin.replace(/\/$/, ''));
     const isLocalDevelopment = process.env.NODE_ENV !== 'production' && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(originHost);
 
-    const isCloudRunOrGoogleOrigin = originHost.endsWith('.run.app') || originHost.endsWith('.google.com');
-
-    if (!isSameOrigin && !isConfiguredOrigin && !isLocalDevelopment && !isCloudRunOrGoogleOrigin) {
+    if (!isSameOrigin && !isConfiguredOrigin && !isLocalDevelopment) {
       res.status(403).json({ success: false, error: 'Origin not allowed.' });
       return true;
     }
@@ -200,58 +223,57 @@ export function handleCors(req: any, res: any): boolean {
   return false;
 }
 
-export async function parseBody(req: any): Promise<any> {
-  if (req.body && typeof req.body === 'object') {
-    return req.body;
+export const MAX_JSON_BYTES = 4 * 1024 * 1024;
+
+class RequestBodyError extends Error {
+  constructor(public readonly status: 400 | 413 | 415) {
+    super(status === 413 ? 'Request payload too large.' :
+      status === 415 ? 'Compressed request bodies are not supported.' : 'Invalid JSON body in request.');
+  }
+}
+
+export async function parseBody(req: any): Promise<Record<string, unknown>> {
+  const encoding = req.headers?.['content-encoding'];
+  if (encoding && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity')) throw new RequestBodyError(415);
+  if (Number(req.headers?.['content-length']) > MAX_JSON_BYTES) throw new RequestBodyError(413);
+  let body: unknown = req.body;
+
+  if (body === undefined) {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const stream = typeof req.iterator === 'function' ? req.iterator({ destroyOnReturn: false }) : req;
+    for await (const chunk of stream) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > MAX_JSON_BYTES) break;
+      chunks.push(bytes);
+    }
+    if (size > MAX_JSON_BYTES) {
+      req.resume?.();
+      throw new RequestBodyError(413);
+    }
+    body = Buffer.concat(chunks).toString('utf8');
   }
 
-  if (typeof req.body === 'string' && req.body.trim().length > 0) {
+  if (typeof body === 'string') {
+    if (Buffer.byteLength(body) > MAX_JSON_BYTES) throw new RequestBodyError(413);
     try {
-      return JSON.parse(req.body);
+      body = body.trim() ? JSON.parse(body) : {};
     } catch {
-      throw new Error('Invalid JSON payload');
+      throw new RequestBodyError(400);
     }
   }
-
-  // Stream fallback if body has not been parsed by serverless runtime
-  return new Promise((resolve, reject) => {
-    let raw = '';
-    req.on('data', (chunk: any) => {
-      raw += chunk;
-      if (raw.length > 4 * 1024 * 1024) {
-        reject(new Error('Request payload too large'));
-        req.destroy?.();
-      }
-    });
-    req.on('end', () => {
-      if (!raw || raw.trim().length === 0) {
-        return resolve({});
-      }
-      try {
-        resolve(JSON.parse(raw));
-      } catch (err) {
-        reject(new Error('Invalid JSON payload'));
-      }
-    });
-    req.on('error', reject);
-  });
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new RequestBodyError(400);
+  if (Buffer.byteLength(JSON.stringify(body)) > MAX_JSON_BYTES) throw new RequestBodyError(413);
+  return body as Record<string, unknown>;
 }
 
 export function getClientIp(req: any): string {
-  const forwarded = req.headers?.['x-forwarded-for'];
-  if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0].trim();
-  }
-  return (
-    req.headers?.['x-real-ip'] ||
-    req.socket?.remoteAddress ||
-    req.connection?.remoteAddress ||
-    req.ip ||
-    'unknown-ip'
-  );
+  // Express resolves the configured proxy hop. Vercel's own header is used only
+  // on that runtime. Other deployments fall back to the transport address.
+  const vercelAddress = process.env.VERCEL === '1' ? req.headers?.['x-vercel-forwarded-for'] : undefined;
+  const candidates = [req.ip, vercelAddress, req.socket?.remoteAddress, req.connection?.remoteAddress];
+  return candidates.find(address => typeof address === 'string' && isIP(address)) ?? 'unknown-ip';
 }
 
 // ============================================================================
@@ -298,9 +320,12 @@ export function validateAndParseBase64Image(imageBase64: unknown): { mimeType: s
 
   const mimeType = matches[1] === 'image/jpg' ? 'image/jpeg' : matches[1];
   const data = matches[3];
+  if (data.length % 4 !== 0) return null;
   const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
   const decodedBytes = Math.floor((data.length * 3) / 4) - padding;
   if (decodedBytes > 2.5 * 1024 * 1024) return null;
+  const bytes = Buffer.from(data, 'base64');
+  if (bytes.toString('base64') !== data || !matchesImageContainer(bytes, mimeType)) return null;
   return { mimeType, data };
 }
 
@@ -871,6 +896,39 @@ export function normalizeAlignmentVerdict(
   return { verdict: cleanVerdict, relationshipType, score: normalizedScore };
 }
 
+function distributedQuotaRequired(): boolean {
+  return process.env.NODE_ENV === 'production' ||
+    (process.env.VERCEL === '1' && process.env.VERCEL_ENV !== 'development');
+}
+
+async function reserveDailyQuota(key: string, limit: number): Promise<QuotaReservation> {
+  if (distributedQuotaRequired()) {
+    if (key.startsWith('ip:unknown-ip:')) return { state: 'unavailable', reason: 'ip_unavailable' };
+    return reserveUpstashQuota(key, limit);
+  }
+  const resetTime = getNextMidnightUtc();
+  const record = rateLimitStore.reserve(key, limit, resetTime);
+  return record ? { state: 'reserved', ...record } : { state: 'exhausted', resetTime };
+}
+
+function rejectQuota(req: any, res: any, reservation: Exclude<QuotaReservation, { state: 'reserved' }>, limit: number) {
+  if (reservation.state === 'unavailable') {
+    const header = process.env.VERCEL === '1' ? req.headers?.['x-vercel-id'] : undefined;
+    const requestId = typeof header === 'string' &&
+      /^(?:[a-z]{3}\d::?){1,4}[a-z0-9]{3,12}-\d{10,16}-[a-f0-9]{6,24}$/i.test(header)
+      ? header : undefined;
+    console.warn(JSON.stringify({ reason: reservation.reason, requestId, upstreamStatus: reservation.upstreamStatus }));
+    return res.status(503).json({ success: false, error: 'AI requests are temporarily unavailable. Please try again later.' });
+  }
+  const retryAfter = Math.max(1, Math.ceil((reservation.resetTime - Date.now()) / 1000));
+  res.setHeader('Retry-After', String(retryAfter));
+  return res.status(429).json({
+    success: false, error: 'Daily quota reached. Quota resets at midnight UTC.',
+    retryAfter, retryAfterSeconds: retryAfter,
+    quota: { remaining: 0, limit, resetAt: new Date(reservation.resetTime).toISOString() },
+  });
+}
+
 export function getGenAIClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -879,9 +937,8 @@ export function getGenAIClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
+      headers: { 'User-Agent': 'aistudio-build' },
+      retryOptions: { attempts: 1 },
     },
   });
 }
@@ -896,22 +953,21 @@ export interface GenAIFallbackOptions {
 export async function generateContentWithFallback(
   ai: GoogleGenAI,
   options: GenAIFallbackOptions,
-  operationName: string
+  operationName: string,
+  signal = AbortSignal.timeout(25_000),
 ): Promise<string> {
   const candidateModels: Array<{ model: string; thinkingBudget?: number }> = [
     { model: 'gemini-3.1-flash-lite', thinkingBudget: undefined },
-    { model: 'gemini-3.7-flash', thinkingBudget: undefined },
-    { model: 'gemini-3.5-flash-lite', thinkingBudget: undefined },
     { model: 'gemini-flash-latest', thinkingBudget: undefined },
-    { model: 'gemini-3.8-flash', thinkingBudget: undefined },
   ];
 
   let lastError: any = null;
 
   for (let i = 0; i < candidateModels.length; i++) {
+    signal.throwIfAborted();
     const { model, thinkingBudget } = candidateModels[i];
     try {
-      const config: any = {};
+      const config: any = { abortSignal: signal, maxOutputTokens: 12_288 };
       if (options.systemInstruction) {
         config.systemInstruction = options.systemInstruction;
       }
@@ -931,6 +987,7 @@ export async function generateContentWithFallback(
         config,
       });
 
+      signal.throwIfAborted();
       const text = response.text;
       if (text && text.trim().length > 0) {
         return text.trim();
@@ -939,7 +996,9 @@ export async function generateContentWithFallback(
     } catch (err: any) {
       lastError = err;
       const status = err?.status || err?.code || 'unknown';
-      console.warn(`[${operationName}] Model ${model} failed (status: ${status}): ${err?.message}`);
+      console.warn(`[${operationName}] Model ${model} failed.`);
+      signal.throwIfAborted();
+      if ([400, 401, 403].includes(Number(status))) throw err;
       if (i < candidateModels.length - 1) {
         console.warn(`[${operationName}] Switching to fallback model: ${candidateModels[i + 1].model}...`);
         await new Promise((resolve) => setTimeout(resolve, 350));
@@ -948,6 +1007,134 @@ export async function generateContentWithFallback(
   }
 
   throw lastError;
+}
+
+export function parseAnalyzeModelResponse(resultText: string, schema?: Parameters<typeof validModelObject>[1]) {
+  try {
+    if (!modelResponseFitsBudget(resultText)) throw new Error('Model response exceeded limits');
+    const data = cleanAndParseJson(resultText);
+    if (!validModelObject(data, schema) ||
+        (data.perceptionAnalysis?.visualScanpath !== undefined &&
+          (!Array.isArray(data.perceptionAnalysis.visualScanpath) ||
+            data.perceptionAnalysis.visualScanpath.some((entry: unknown) => typeof entry !== 'string')))) {
+      throw new Error('Invalid model response');
+    }
+    return { ok: true as const, data };
+  } catch {
+    console.error('Rejected invalid model response in analyze-thumbnail.');
+    return {
+      ok: false as const,
+      body: {
+        success: false,
+        error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
+      },
+    };
+  }
+}
+
+export function normalizeRevisionPlan(
+  modelPlan: any, clarity: number, curiosity: number,
+) {
+  let revisionPlan = modelPlan;
+  if (!revisionPlan || typeof revisionPlan !== 'object') {
+    revisionPlan = {
+      executiveSummary: 'Prioritize a high-contrast focal hook, clear the bottom-right timestamp zone, and enhance mobile readability.',
+      addDirectives: [],
+      removeDirectives: [],
+      adjustDirectives: [],
+    };
+  }
+
+  if (!Array.isArray(revisionPlan.addDirectives)) revisionPlan.addDirectives = [];
+  if (!Array.isArray(revisionPlan.removeDirectives)) revisionPlan.removeDirectives = [];
+  if (!Array.isArray(revisionPlan.adjustDirectives)) revisionPlan.adjustDirectives = [];
+
+  // Ensure addDirectives has concrete entries
+  if (revisionPlan.addDirectives.length === 0) {
+    revisionPlan.addDirectives.push({
+      targetElement: 'Directional Lighting & Edge Separation',
+      instruction: 'Add a subtle rim light or high-luminance contour stroke around the primary subject silhouette.',
+      suggestedText: '',
+      placement: 'Behind Main Subject Outline',
+      impactReason: 'Prevents the subject from blending into dark or complex background layers at small mobile feed scales.',
+    });
+  }
+
+  // Ensure removeDirectives has concrete entries (including YouTube bottom-right dead zone)
+  if (revisionPlan.removeDirectives.length === 0) {
+    revisionPlan.removeDirectives.push({
+      targetElement: 'YouTube Timestamp Dead Zone (Bottom-Right)',
+      instruction: 'Clear all faces, text, and critical storytelling details from the bottom-right 20% corner of the canvas.',
+      placement: 'Bottom-Right Corner',
+      impactReason: 'The YouTube mobile and desktop video duration badge (e.g. "12:48") will completely obscure any content in this corner.',
+    });
+    if (clarity < 70) {
+      revisionPlan.removeDirectives.push({
+        targetElement: 'Background Noise & Clutter',
+        instruction: 'Delete or heavily blur competing background elements and random decorative objects.',
+        placement: 'Background Layer',
+        impactReason: 'Frees up cognitive bandwidth so the viewer’s eye locks directly onto the main focal subject.',
+      });
+    }
+  } else {
+    const hasDeadZoneNotice = revisionPlan.removeDirectives.some((d: any) =>
+      (d.placement || d.instruction || d.targetElement || '').toLowerCase().includes('bottom-right') ||
+      (d.placement || d.instruction || d.targetElement || '').toLowerCase().includes('timestamp')
+    );
+    if (!hasDeadZoneNotice) {
+      revisionPlan.removeDirectives.push({
+        targetElement: 'YouTube Timestamp Dead Zone',
+        instruction: 'Keep the bottom-right corner completely free of essential faces, text, or props.',
+        placement: 'Bottom-Right Corner',
+        impactReason: 'YouTube video duration badge covers this area across all mobile and desktop devices.',
+      });
+    }
+  }
+
+  // Ensure adjustDirectives has concrete entries
+  if (revisionPlan.adjustDirectives.length === 0) {
+    revisionPlan.adjustDirectives.push({
+      targetElement: 'Subject Scale & Focal Dominance',
+      instruction: 'Scale the primary subject or face to occupy 40-50% of the total canvas height.',
+      placement: 'Canvas Center / Rule of Thirds',
+      impactReason: 'Guarantees the core subject remains immediately recognizable even on a 150px mobile screen preview.',
+    });
+    if (curiosity < 75) {
+      revisionPlan.adjustDirectives.push({
+        targetElement: 'Facial Expression & Emotional Tension',
+        instruction: 'Heighten the subject’s expression of surprise, intense focus, or shock, and direct gaze toward the focal hook.',
+        placement: 'Subject Face',
+        impactReason: 'Human viewers reflexively track eye gaze and heightened emotional expressions.',
+      });
+    }
+  }
+
+  // Sanitize string fields
+  revisionPlan.executiveSummary = sanitizeString(
+    revisionPlan.executiveSummary || 'Execute high-impact text placement, clear the bottom-right corner, and increase subject-background luminance contrast.',
+    400
+  );
+  revisionPlan.addDirectives = revisionPlan.addDirectives.slice(0, 4).map((d: any) => ({
+    targetElement: sanitizeString(d.targetElement || 'Visual Hook', 100),
+    instruction: sanitizeString(d.instruction || 'Add contrast element', 300),
+    suggestedText: d.suggestedText ? sanitizeString(d.suggestedText, 50) : '',
+    placement: sanitizeString(d.placement || 'Canvas Upper Area', 100),
+    impactReason: sanitizeString(d.impactReason || 'Improves glance stopping power', 250),
+  }));
+  revisionPlan.removeDirectives = revisionPlan.removeDirectives.slice(0, 4).map((d: any) => ({
+    targetElement: sanitizeString(d.targetElement || 'Distracting Element', 100),
+    instruction: sanitizeString(d.instruction || 'Remove background clutter', 300),
+    placement: sanitizeString(d.placement || 'Background / Bottom-Right', 100),
+    impactReason: sanitizeString(d.impactReason || 'Reduces visual friction', 250),
+  }));
+  revisionPlan.adjustDirectives = revisionPlan.adjustDirectives.slice(0, 4).map((d: any) => ({
+    targetElement: sanitizeString(d.targetElement || 'Composition Setting', 100),
+    instruction: sanitizeString(d.instruction || 'Adjust scale and contrast', 300),
+    placement: sanitizeString(d.placement || 'Main Subject Layer', 100),
+    impactReason: sanitizeString(d.impactReason || 'Sharpens focal hierarchy', 250),
+  }));
+
+  return revisionPlan;
 }
 
 // ============================================================================
@@ -983,31 +1170,13 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       allowedLimit = limits.unauthenticated;
     }
 
-    const nextMidnight = getNextMidnightUtc();
-    const existing = await rateLimitStore.get(key);
-    const now = Date.now();
-
-    if (existing && now <= existing.resetTime && existing.count >= allowedLimit) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetTime - now) / 1000));
-      return res.status(429).json({
-        success: false,
-        error: user
-          ? `Daily quota reached (${existing.count}/${allowedLimit} requests). Quota resets at midnight UTC.`
-          : `Unauthenticated daily limit reached (${existing.count}/${allowedLimit} requests). Please sign in for higher daily limits.`,
-        retryAfter: retryAfterSeconds,
-        quota: {
-          remaining: 0,
-          limit: allowedLimit,
-          resetAt: new Date(existing.resetTime).toISOString(),
-        },
-      });
-    }
-
-    // Body parsing
     let body: any;
     try {
       body = await parseBody(req);
-    } catch {
+    } catch (error) {
+      if (error instanceof RequestBodyError) {
+        return res.status(error.status).json({ success: false, error: error.message });
+      }
       return res.status(400).json({ success: false, error: 'Invalid JSON body in request.' });
     }
 
@@ -1050,6 +1219,8 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       });
     }
 
+    const record = await reserveDailyQuota(key, allowedLimit);
+    if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
     const ai = getGenAIClient();
 
     const systemInstruction = `You are a professional YouTube visual design director and thumbnail diagnostic analyst.
@@ -1106,6 +1277,10 @@ Then cross-reference the title promise, category, and audience with thumbnail ev
 - adjective_polarity_conflict: Semantic polarity opposite (e.g. title "Cheapest Hotel" paired with obviously luxurious villa).
 - language_mismatch: Strong language mismatch for target audience (e.g. Japanese text in thumbnail for Turkish audience without context).
 - unsupported_claim, duplicate_information, insufficient_evidence.
+
+For numeric_conflict, brand_conflict, and model_conflict only, optionally include thumbnailRegion on the same contradiction as its titleValue and thumbnailValue. Include it only when the conflicting text, logo, or identifiable product is directly visible and you can confidently localize that specific evidence. Copy the exact thumbnailValue into thumbnailRegion.visibleValue. For numbers, also include the visible text containing that number in structuredExtraction.ocrText. Use x and y for the top-left and width and height for the size, normalized to the entire uploaded image (0 to 1, with x + width and y + height at most 1). Draw the smallest reasonable approximate box around that evidence. Omit thumbnailRegion when no image is supplied, the location is uncertain, the value is inferred rather than visible, or the conflict is semantic or concerns the image as a whole. Never invent coordinates.
+
+Viewer Instinct (optional viewerInstinct array): with an uploaded image, report up to three distinct cues that are directly visible, or return an empty array. Choose face, expression, threat, curiosity, status, reward, or unexpected only when a concrete visible detail supports that label. Copy the exact supporting detail from structuredExtraction.visibleObjects or structuredExtraction.ocrText, and set source to visible_object or thumbnail_text respectively. Describe expressions as visible features in visibleObjects. Do not infer a cue from the title alone, repeat a contradiction or revision target, or claim a psychological effect, timing, engagement prediction, or score. For at most one cue, set suggestion to increase_visibility only when that concrete cue is hard to see and can be made clearer. Otherwise omit suggestion. Omit the array or leave it empty when the image is missing or evidence is uncertain.
 
 Distinguish clearly between:
 1. Completely unrelated content or category mismatch (category_mismatch / topic_mismatch).
@@ -1286,9 +1461,7 @@ Category / Niche: "${category || 'General'}"`;
 
     parts.push({ text: userPrompt });
 
-    const resultText = await generateContentWithFallback(
-      ai,
-      {
+    const analysisOptions: GenAIFallbackOptions = {
         systemInstruction,
         contents: { parts },
         responseMimeType: 'application/json',
@@ -1427,6 +1600,18 @@ Category / Niche: "${category || 'General'}"`;
                   description: { type: Type.STRING, description: 'Clear explanation of the conflict' },
                   titleValue: { type: Type.STRING, description: 'What was stated in the title' },
                   thumbnailValue: { type: Type.STRING, description: 'What was detected in the thumbnail' },
+                  thumbnailRegion: {
+                    type: Type.OBJECT,
+                    description: 'Optional approximate bounds of the directly visible conflicting evidence in the full image.',
+                    properties: {
+                      visibleValue: { type: Type.STRING, description: 'Exact thumbnailValue shown in this region.' },
+                      x: { type: Type.NUMBER, minimum: 0, maximum: 1 },
+                      y: { type: Type.NUMBER, minimum: 0, maximum: 1 },
+                      width: { type: Type.NUMBER, minimum: 0, maximum: 1 },
+                      height: { type: Type.NUMBER, minimum: 0, maximum: 1 },
+                    },
+                    required: ['visibleValue', 'x', 'y', 'width', 'height'],
+                  },
                   confidence: { type: Type.STRING, description: 'high, medium, or low' },
                 },
                 required: ['type', 'severity', 'description'],
@@ -1640,6 +1825,21 @@ Category / Niche: "${category || 'General'}"`;
               type: Type.STRING,
               description: 'Optional legacy prompt field for backward compatibility.',
             },
+            viewerInstinct: {
+              type: Type.ARRAY,
+              description: 'Up to three distinct visible cues, or an empty array when unsupported.',
+              maxItems: 3,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  kind: { type: Type.STRING, enum: [...VIEWER_INSTINCT_KINDS] },
+                  source: { type: Type.STRING, enum: ['visible_object', 'thumbnail_text'] },
+                  evidence: { type: Type.STRING, description: 'Exact short entry from visibleObjects or ocrText.' },
+                  suggestion: { type: Type.STRING, enum: ['increase_visibility'] },
+                },
+                required: ['kind', 'source', 'evidence'],
+              },
+            },
             perceptionAnalysis: {
               type: Type.OBJECT,
               description: 'Grounded viewer psychology and attention heuristic audit',
@@ -1735,20 +1935,12 @@ Category / Niche: "${category || 'General'}"`;
             'contradictions',
           ],
         },
-      },
-      'analyze-thumbnail'
-    );
+    };
+    const resultText = await generateContentWithFallback(ai, analysisOptions, 'analyze-thumbnail');
 
-    let parsedData: any;
-    try {
-      parsedData = cleanAndParseJson(resultText);
-    } catch (parseErr) {
-      console.error('Failed to parse AI response JSON in analyze-thumbnail:', parseErr, resultText);
-      return res.status(502).json({
-        success: false,
-        error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
-      });
-    }
+    const parsed = parseAnalyzeModelResponse(resultText, analysisOptions.responseSchema);
+    if (parsed.ok === false) return res.status(502).json(parsed.body);
+    const parsedData = parsed.data;
 
     // ========================================================================
     // TRANSPARENT DETERMINISTIC HEURISTIC SCORING & CONTRADICTION ENGINE
@@ -1776,6 +1968,15 @@ Category / Niche: "${category || 'General'}"`;
     const initialClarity = normalizeCategoryScore(rawClarity != null ? rawClarity * scaleMultiplier : null, 65);
     const initialAlignment = normalizeCategoryScore(rawAlignment != null ? rawAlignment * scaleMultiplier : null, 75);
 
+    const modelContradictions = parsedData.contradictions;
+    const legacyContradictions = Array.isArray(modelContradictions)
+      ? modelContradictions.map(item => {
+        if (!item || typeof item !== 'object' || !('thumbnailRegion' in item)) return item;
+        const { thumbnailRegion, ...legacy } = item;
+        return legacy;
+      })
+      : modelContradictions;
+
     // Apply structured contradiction validation, hard conflict caps, and label consistency
     const consistencyResult = validateAndEnforceScoreConsistency({
       visualImpact: initialVisual,
@@ -1784,7 +1985,7 @@ Category / Niche: "${category || 'General'}"`;
       clarity: initialClarity,
       titleThumbnailAlignment: initialAlignment,
       structuredExtraction: parsedData.structuredExtraction,
-      contradictions: parsedData.contradictions,
+      contradictions: legacyContradictions,
       alignmentDetails: parsedData.alignmentDetails,
       summary: parsedData.summary,
       weaknesses: parsedData.weaknesses,
@@ -2038,133 +2239,31 @@ Category / Niche: "${category || 'General'}"`;
       }
     }
 
-    // Actionable Design Revision Plan (Add • Remove • Adjust)
-    const ocrList = Array.isArray(parsedData.structuredExtraction?.ocrText)
-      ? parsedData.structuredExtraction.ocrText.filter((t: string) => t && t.trim().length > 0)
+    const qaFindings = getAnalyzeQaFindings({
+      hasImage: Boolean(parsedImage),
+      contradictions: modelContradictions,
+      structuredExtraction: parsedData.structuredExtraction,
+      revisionPlan: parsedData.revisionPlan,
+    });
+
+    const viewerInstinct = parsedImage
+      ? normalizeViewerInstinct(parsedData.viewerInstinct, parsedData.structuredExtraction, qaFindings)
       : [];
-    const hasText = ocrList.length > 0;
 
-    let revisionPlan = parsedData.revisionPlan;
-    if (!revisionPlan || typeof revisionPlan !== 'object') {
-      revisionPlan = {
-        executiveSummary: 'Prioritize a high-contrast focal hook, clear the bottom-right timestamp zone, and enhance mobile readability.',
-        addDirectives: [],
-        removeDirectives: [],
-        adjustDirectives: [],
-      };
-    }
-
-    if (!Array.isArray(revisionPlan.addDirectives)) revisionPlan.addDirectives = [];
-    if (!Array.isArray(revisionPlan.removeDirectives)) revisionPlan.removeDirectives = [];
-    if (!Array.isArray(revisionPlan.adjustDirectives)) revisionPlan.adjustDirectives = [];
-
-    // Ensure addDirectives has concrete entries
-    if (revisionPlan.addDirectives.length === 0) {
-      if (!hasText) {
-        const candidateWords = videoTitle.split(/\s+/).slice(0, 3).join(' ').toUpperCase();
-        revisionPlan.addDirectives.push({
-          targetElement: 'High-Impact Text Hook',
-          instruction: `Add a bold, 2-3 word high-contrast text hook in all-caps (e.g. "${candidateWords || 'WATCH THIS'}"). Use thick sans-serif typography with a dark drop shadow or stroke.`,
-          suggestedText: candidateWords || 'WATCH THIS',
-          placement: 'Top-Left or Upper-Center',
-          impactReason: 'Establishes instant video context in under 0.5 seconds on mobile feeds without requiring viewers to read the full title.',
-        });
-      }
-      revisionPlan.addDirectives.push({
-        targetElement: 'Directional Lighting & Edge Separation',
-        instruction: 'Add a subtle rim light or high-luminance contour stroke around the primary subject silhouette.',
-        suggestedText: '',
-        placement: 'Behind Main Subject Outline',
-        impactReason: 'Prevents the subject from blending into dark or complex background layers at small mobile feed scales.',
-      });
-    }
-
-    // Ensure removeDirectives has concrete entries (including YouTube bottom-right dead zone)
-    if (revisionPlan.removeDirectives.length === 0) {
-      revisionPlan.removeDirectives.push({
-        targetElement: 'YouTube Timestamp Dead Zone (Bottom-Right)',
-        instruction: 'Clear all faces, text, and critical storytelling details from the bottom-right 20% corner of the canvas.',
-        placement: 'Bottom-Right Corner',
-        impactReason: 'The YouTube mobile and desktop video duration badge (e.g. "12:48") will completely obscure any content in this corner.',
-      });
-      if (clarity < 70) {
-        revisionPlan.removeDirectives.push({
-          targetElement: 'Background Noise & Clutter',
-          instruction: 'Delete or heavily blur competing background elements and random decorative objects.',
-          placement: 'Background Layer',
-          impactReason: 'Frees up cognitive bandwidth so the viewer’s eye locks directly onto the main focal subject.',
-        });
-      }
-    } else {
-      const hasDeadZoneNotice = revisionPlan.removeDirectives.some((d: any) =>
-        (d.placement || d.instruction || d.targetElement || '').toLowerCase().includes('bottom-right') ||
-        (d.placement || d.instruction || d.targetElement || '').toLowerCase().includes('timestamp')
-      );
-      if (!hasDeadZoneNotice) {
-        revisionPlan.removeDirectives.push({
-          targetElement: 'YouTube Timestamp Dead Zone',
-          instruction: 'Keep the bottom-right corner completely free of essential faces, text, or props.',
-          placement: 'Bottom-Right Corner',
-          impactReason: 'YouTube video duration badge covers this area across all mobile and desktop devices.',
-        });
-      }
-    }
-
-    // Ensure adjustDirectives has concrete entries
-    if (revisionPlan.adjustDirectives.length === 0) {
-      revisionPlan.adjustDirectives.push({
-        targetElement: 'Subject Scale & Focal Dominance',
-        instruction: 'Scale the primary subject or face to occupy 40-50% of the total canvas height.',
-        placement: 'Canvas Center / Rule of Thirds',
-        impactReason: 'Guarantees the core subject remains immediately recognizable even on a 150px mobile screen preview.',
-      });
-      if (curiosity < 75) {
-        revisionPlan.adjustDirectives.push({
-          targetElement: 'Facial Expression & Emotional Tension',
-          instruction: 'Heighten the subject’s expression of surprise, intense focus, or shock, and direct gaze toward the focal hook.',
-          placement: 'Subject Face',
-          impactReason: 'Human viewers reflexively track eye gaze and heightened emotional expressions.',
-        });
-      }
-    }
-
-    // Sanitize string fields
-    revisionPlan.executiveSummary = sanitizeString(
-      revisionPlan.executiveSummary || 'Execute high-impact text placement, clear the bottom-right corner, and increase subject-background luminance contrast.',
-      400
+    // Actionable Design Revision Plan (Add • Remove • Adjust)
+    parsedData.revisionPlan = normalizeRevisionPlan(
+      parsedData.revisionPlan, clarity, curiosity,
     );
-    revisionPlan.addDirectives = revisionPlan.addDirectives.slice(0, 4).map((d: any) => ({
-      targetElement: sanitizeString(d.targetElement || 'Visual Hook', 100),
-      instruction: sanitizeString(d.instruction || 'Add contrast element', 300),
-      suggestedText: d.suggestedText ? sanitizeString(d.suggestedText, 50) : '',
-      placement: sanitizeString(d.placement || 'Canvas Upper Area', 100),
-      impactReason: sanitizeString(d.impactReason || 'Improves glance stopping power', 250),
-    }));
-    revisionPlan.removeDirectives = revisionPlan.removeDirectives.slice(0, 4).map((d: any) => ({
-      targetElement: sanitizeString(d.targetElement || 'Distracting Element', 100),
-      instruction: sanitizeString(d.instruction || 'Remove background clutter', 300),
-      placement: sanitizeString(d.placement || 'Background / Bottom-Right', 100),
-      impactReason: sanitizeString(d.impactReason || 'Reduces visual friction', 250),
-    }));
-    revisionPlan.adjustDirectives = revisionPlan.adjustDirectives.slice(0, 4).map((d: any) => ({
-      targetElement: sanitizeString(d.targetElement || 'Composition Setting', 100),
-      instruction: sanitizeString(d.instruction || 'Adjust scale and contrast', 300),
-      placement: sanitizeString(d.placement || 'Main Subject Layer', 100),
-      impactReason: sanitizeString(d.impactReason || 'Sharpens focal hierarchy', 250),
-    }));
-
-    parsedData.revisionPlan = revisionPlan;
 
     if (videoContext) {
       parsedData.videoContext = videoContext;
     }
 
-    const record = await rateLimitStore.increment(key, nextMidnight);
     const remaining = Math.max(0, allowedLimit - record.count);
 
     return res.status(200).json({
       success: true,
-      data: parsedData,
+      data: { ...parsedData, qaFindings, viewerInstinct },
       quota: {
         remaining,
         limit: allowedLimit,
@@ -2172,8 +2271,11 @@ Category / Niche: "${category || 'General'}"`;
       },
     });
   } catch (error: any) {
-    console.error('Server error in analyze-thumbnail:', error);
+    console.error('Thumbnail analysis request failed.');
     let errorMessage = 'An unexpected error occurred during thumbnail analysis. Please try again.';
+    if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
+      return res.status(504).json({ success: false, error: 'AI request timed out. Please try again.' });
+    }
     if (error?.message?.includes('GEMINI_API_KEY')) {
       errorMessage = 'Server Configuration Error: GEMINI_API_KEY is not set.';
     } else if (
@@ -2189,8 +2291,6 @@ Category / Niche: "${category || 'General'}"`;
       error?.message?.includes('RESOURCE_EXHAUSTED')
     ) {
       errorMessage = 'AI rate limit reached. Please wait a moment and try again.';
-    } else if (error?.message) {
-      errorMessage = `Thumbnail analysis failed: ${error.message}`;
     }
 
     return res.status(500).json({
@@ -2218,6 +2318,10 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     }
 
     const user = authResult.user;
+    if (user?.conceptBeta !== true) {
+      return res.status(403).json({ success: false, error: 'Thumbnail concept generation is in closed beta.' });
+    }
+
     const endpointPath = '/api/generate-thumbnail-concept';
     const limits = TIER_LIMITS[endpointPath];
 
@@ -2233,30 +2337,13 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
       allowedLimit = limits.unauthenticated;
     }
 
-    const nextMidnight = getNextMidnightUtc();
-    const existing = await rateLimitStore.get(key);
-    const now = Date.now();
-
-    if (existing && now <= existing.resetTime && existing.count >= allowedLimit) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetTime - now) / 1000));
-      return res.status(429).json({
-        success: false,
-        error: user
-          ? `Daily quota reached (${existing.count}/${allowedLimit} requests). Quota resets at midnight UTC.`
-          : `Unauthenticated daily limit reached (${existing.count}/${allowedLimit} requests). Please sign in for higher daily limits.`,
-        retryAfter: retryAfterSeconds,
-        quota: {
-          remaining: 0,
-          limit: allowedLimit,
-          resetAt: new Date(existing.resetTime).toISOString(),
-        },
-      });
-    }
-
     let body: any;
     try {
       body = await parseBody(req);
-    } catch {
+    } catch (error) {
+      if (error instanceof RequestBodyError) {
+        return res.status(error.status).json({ success: false, error: error.message });
+      }
       return res.status(400).json({ success: false, error: 'Invalid JSON body in request.' });
     }
 
@@ -2303,6 +2390,8 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     const emotionGoal = emotionCheck.sanitized;
     const customStyle = styleCheck.sanitized;
 
+    const record = await reserveDailyQuota(key, allowedLimit);
+    if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
     const ai = getGenAIClient();
 
     const systemInstruction = `You are the world's top YouTube Thumbnail Design Director, CTR expert, and AI Prompt Engineer.
@@ -2510,9 +2599,11 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
 
     let parsedData: any;
     try {
+      if (!modelResponseFitsBudget(resultText)) throw new Error('Model response exceeded limits');
       parsedData = cleanAndParseJson(resultText);
-    } catch (parseErr) {
-      console.error('Failed to parse AI response JSON in generate-thumbnail-concept:', parseErr, resultText);
+      if (!validModelObject(parsedData)) throw new Error('Invalid model response');
+    } catch {
+      console.error('Rejected invalid model response in generate-thumbnail-concept.');
       return res.status(502).json({
         success: false,
         error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
@@ -2526,7 +2617,6 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       parsedData.blueprintDetails.aiImagePromptEnglish = sanitizeString(parsedData.blueprintDetails.aiImagePromptEnglish, 3000);
     }
 
-    const record = await rateLimitStore.increment(key, nextMidnight);
     const remaining = Math.max(0, allowedLimit - record.count);
 
     return res.status(200).json({
@@ -2539,8 +2629,11 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       },
     });
   } catch (error: any) {
-    console.error('Server error in generate-thumbnail-concept:', error);
+    console.error('Thumbnail concept request failed.');
     let errorMessage = 'An unexpected error occurred while generating thumbnail concept. Please try again.';
+    if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
+      return res.status(504).json({ success: false, error: 'AI request timed out. Please try again.' });
+    }
     if (error?.message?.includes('GEMINI_API_KEY')) {
       errorMessage = 'Server Configuration Error: GEMINI_API_KEY is not set.';
     } else if (
@@ -2556,8 +2649,6 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       error?.message?.includes('RESOURCE_EXHAUSTED')
     ) {
       errorMessage = 'AI rate limit exceeded. Please wait a moment and try again.';
-    } else if (error?.message) {
-      errorMessage = `Thumbnail generation failed: ${error.message}`;
     }
 
     return res.status(500).json({

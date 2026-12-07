@@ -428,7 +428,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                     <div className="flex items-center justify-between text-[11px] font-bold text-emerald-300 mb-1">
                       <span className="flex items-center gap-1">
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        Text Readability Zone
+                        Illustrative Text Zone
                       </span>
                       <span className="font-mono text-[10px] bg-slate-950/80 px-1.5 py-0.5 rounded">
                         Score: {data.readability ?? 70}/100
@@ -436,15 +436,15 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                     </div>
                     <p className="text-[10px] text-slate-200 line-clamp-2">
                       {data.structuredExtraction?.ocrText && getOcrTextDisplay(data.structuredExtraction.ocrText)
-                        ? `Detected OCR: "${getOcrTextDisplay(data.structuredExtraction.ocrText)}"`
-                        : 'Typography analyzed for glance clarity and contrast.'}
+                        ? `Text inferred by AI: "${getOcrTextDisplay(data.structuredExtraction.ocrText)}"`
+                        : 'Readability and contrast estimates.'}
                     </p>
                   </div>
 
                   {/* Bottom-right safe zone warning */}
                   <div className="self-end bg-slate-950/90 border border-slate-700 text-slate-300 text-[10px] px-2 py-1 rounded flex items-center space-x-1">
                     <Info className="w-3 h-3 text-sky-400" />
-                    <span>Safe from YouTube timestamp corner</span>
+                    <span>Timestamp corner guide</span>
                   </div>
                 </div>
               )}
@@ -452,6 +452,9 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
               {/* OVERLAY: VISUAL FOCUS & SCANPATH */}
               {selectedCategory === 'visualFocus' && (
                 <div className="absolute inset-0 pointer-events-none p-4">
+                  <span className="absolute left-2 top-2 rounded bg-slate-950/90 px-2 py-1 text-[10px] text-slate-300">
+                    Illustrative focus markers
+                  </span>
                   {/* Numbered hierarchy markers */}
                   <div className="absolute top-[25%] left-[25%] -translate-x-1/2 -translate-y-1/2 flex items-center space-x-2">
                     <div className="w-7 h-7 rounded-full bg-cyan-500 text-slate-950 font-black text-xs flex items-center justify-center shadow-lg ring-2 ring-white">
@@ -680,7 +683,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                   )}
                   {data.structuredExtraction?.ocrText && getOcrTextDisplay(data.structuredExtraction.ocrText) && (
                     <div className="pt-1.5 text-slate-400 border-t border-slate-900">
-                      <span className="block text-[11px] text-slate-500 mb-0.5">OCR Extracted Text:</span>
+                      <span className="block text-[11px] text-slate-500 mb-0.5">Text inferred by AI</span>
                       <span className="font-mono text-emerald-300 text-[11px] bg-slate-900 px-2 py-1 rounded block">
                         "{getOcrTextDisplay(data.structuredExtraction.ocrText)}"
                       </span>
@@ -694,7 +697,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
               <div className="space-y-3">
                 <div className="flex items-center space-x-2 text-cyan-400">
                   <Crosshair className="w-5 h-5 shrink-0" />
-                  <h3 className="font-bold text-white text-sm">Visual Hierarchy & Scanpath</h3>
+                  <h3 className="font-bold text-white text-sm">Estimated Visual Hierarchy & Scanpath</h3>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
                   Viewers naturally trace high-contrast focal points before resolving secondary elements.
@@ -880,7 +883,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                 <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs space-y-1.5">
                   <div className="flex items-center space-x-1.5 text-amber-400 font-medium">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>Duration Badge Safe Zone</span>
+                    <span>Duration Badge Placement Guide</span>
                   </div>
                   <p className="text-slate-400 text-[11px]">
                     Ensure no vital faces or key punchline words are positioned in the bottom-right corner where YouTube places video timestamps.
