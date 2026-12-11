@@ -18,6 +18,7 @@ export interface AuthUser {
   id: string;
   email?: string;
   tier?: 'free' | 'pro';
+  conceptBeta?: boolean;
 }
 
 export interface RateLimitRecord {
@@ -138,18 +139,19 @@ export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: Au
       return { error: 'Unauthorized: Invalid or expired authentication token.' };
     }
 
-    const userMetadata = data.user.user_metadata || {};
-    const tier: 'free' | 'pro' = userMetadata.tier === 'pro' ? 'pro' : 'free';
+    const appMetadata = data.user.app_metadata || {};
+    const tier: 'free' | 'pro' = appMetadata.tier === 'pro' ? 'pro' : 'free';
 
     return {
       user: {
         id: data.user.id,
         email: data.user.email,
         tier,
+        conceptBeta: appMetadata.thumbnail_concept_beta === true,
       },
     };
   } catch (err) {
-    console.error('Supabase authentication error:', err);
+    console.error('Supabase authentication failed.');
     return { error: 'Unauthorized: Failed to authenticate token.' };
   }
 }
@@ -938,8 +940,7 @@ export async function generateContentWithFallback(
       throw new Error(`Model ${model} returned an empty text payload.`);
     } catch (err: any) {
       lastError = err;
-      const status = err?.status || err?.code || 'unknown';
-      console.warn(`[${operationName}] Model ${model} failed (status: ${status}): ${err?.message}`);
+      console.warn(`[${operationName}] Model ${model} failed.`);
       if (i < candidateModels.length - 1) {
         console.warn(`[${operationName}] Switching to fallback model: ${candidateModels[i + 1].model}...`);
         await new Promise((resolve) => setTimeout(resolve, 350));
@@ -1742,8 +1743,9 @@ Category / Niche: "${category || 'General'}"`;
     let parsedData: any;
     try {
       parsedData = cleanAndParseJson(resultText);
+      if (!parsedData || typeof parsedData !== 'object' || Array.isArray(parsedData)) throw new Error('Invalid model object');
     } catch (parseErr) {
-      console.error('Failed to parse AI response JSON in analyze-thumbnail:', parseErr, resultText);
+      console.error('Rejected invalid model response in analyze-thumbnail.');
       return res.status(502).json({
         success: false,
         error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
@@ -2172,7 +2174,7 @@ Category / Niche: "${category || 'General'}"`;
       },
     });
   } catch (error: any) {
-    console.error('Server error in analyze-thumbnail:', error);
+    console.error('Request failed in analyze-thumbnail.');
     let errorMessage = 'An unexpected error occurred during thumbnail analysis. Please try again.';
     if (error?.message?.includes('GEMINI_API_KEY')) {
       errorMessage = 'Server Configuration Error: GEMINI_API_KEY is not set.';
@@ -2189,8 +2191,6 @@ Category / Niche: "${category || 'General'}"`;
       error?.message?.includes('RESOURCE_EXHAUSTED')
     ) {
       errorMessage = 'AI rate limit reached. Please wait a moment and try again.';
-    } else if (error?.message) {
-      errorMessage = `Thumbnail analysis failed: ${error.message}`;
     }
 
     return res.status(500).json({
@@ -2218,6 +2218,7 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     }
 
     const user = authResult.user;
+    if (!user?.conceptBeta) return res.status(403).json({ success: false, error: 'Concept beta access is required.' });
     const endpointPath = '/api/generate-thumbnail-concept';
     const limits = TIER_LIMITS[endpointPath];
 
@@ -2511,8 +2512,9 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
     let parsedData: any;
     try {
       parsedData = cleanAndParseJson(resultText);
+      if (!parsedData || typeof parsedData !== 'object' || Array.isArray(parsedData)) throw new Error('Invalid model object');
     } catch (parseErr) {
-      console.error('Failed to parse AI response JSON in generate-thumbnail-concept:', parseErr, resultText);
+      console.error('Rejected invalid model response in generate-thumbnail-concept.');
       return res.status(502).json({
         success: false,
         error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
@@ -2539,7 +2541,7 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       },
     });
   } catch (error: any) {
-    console.error('Server error in generate-thumbnail-concept:', error);
+    console.error('Request failed in generate-thumbnail-concept.');
     let errorMessage = 'An unexpected error occurred while generating thumbnail concept. Please try again.';
     if (error?.message?.includes('GEMINI_API_KEY')) {
       errorMessage = 'Server Configuration Error: GEMINI_API_KEY is not set.';
@@ -2556,8 +2558,6 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       error?.message?.includes('RESOURCE_EXHAUSTED')
     ) {
       errorMessage = 'AI rate limit exceeded. Please wait a moment and try again.';
-    } else if (error?.message) {
-      errorMessage = `Thumbnail generation failed: ${error.message}`;
     }
 
     return res.status(500).json({

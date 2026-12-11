@@ -870,3 +870,57 @@ test('analysis-driven prompt generation: directly executes diagnostic improvemen
 
 
 
+
+test('production routes enforce admin beta claims and keep upstream failures private', async (t) => {
+  const { default: concept } = await import('../api/generate-thumbnail-concept.js');
+  const { default: alias } = await import('../api/generate-thumbnail.js');
+  const { default: analyze } = await import('../api/analyze-thumbnail.js');
+  const config = { SUPABASE_URL: 'https://auth.invalid', SUPABASE_ANON_KEY: 'fixture', GEMINI_API_KEY: 'fixture' };
+  for (const [name, value] of Object.entries(config)) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+  let invited = false;
+  let calls = 0;
+  const marker = 'PRIVATE_SYNTHETIC_MARKER';
+  let mode: 'ok' | 'invalid' | 'provider' = 'ok';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).startsWith('https://auth.invalid/')) {
+      return Response.json({ id: 'fixture-user', user_metadata: { tier: 'pro', thumbnail_concept_beta: true },
+        app_metadata: { thumbnail_concept_beta: invited } });
+    }
+    calls++;
+    if (mode === 'provider') return Response.json({ error: { code: 400, message: marker } }, { status: 400 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: mode === 'ok' ? '{"conceptTitle":"Fixture"}' : marker }] } }] });
+  });
+  const logs: unknown[] = [];
+  for (const method of ['warn', 'error'] as const) t.mock.method(console, method, (...args) => { logs.push(args); });
+  const send = async (handler: typeof analyze, authenticated = true) => {
+    const res = createResponse();
+    await handler({ method: 'POST', headers: authenticated ? { authorization: 'Bearer fixture' } : {},
+      body: { videoTitle: 'Fixture title', videoTopic: 'Fixture topic' } } as never, res as never);
+    return res;
+  };
+  for (const handler of [alias, concept]) {
+    assert.equal((await send(handler, false)).statusCode, 403);
+    assert.equal((await send(handler)).statusCode, 403);
+  }
+  assert.equal(calls, 0);
+  invited = true;
+  for (const handler of [alias, concept]) {
+    const res = await send(handler);
+    assert.equal(res.statusCode, 200);
+    assert.equal((res.body as { quota: { limit: number } }).quota.limit, 50);
+  }
+  for (const handler of [concept, analyze]) {
+    mode = 'invalid';
+    const invalid = await send(handler);
+    assert.equal(invalid.statusCode, 502);
+    assert.deepEqual(invalid.body, { success: false, error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.' });
+    mode = 'provider';
+    const failure = await send(handler);
+    assert.equal(failure.statusCode, 500);
+    assert.ok(!JSON.stringify([logs, failure.body]).includes(marker));
+  }
+});
