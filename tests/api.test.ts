@@ -914,11 +914,19 @@ test('analysis characterizes a valid fenced model response and supplied revision
   assert.equal(body.data.revisionPlan.addDirectives[0].instruction, 'Light the fossil');
 });
 
-test('analysis characterizes a minimal model response', async (t) => {
-  const { status, body } = await analyzeModelReply(t, '{}');
+test('analysis rejects empty and score-only outputs before producing legacy defaults', async (t) => {
+  for (const model of [{}, { visualImpact: 90 }, { structuredExtraction: { ocrText: [] } }]) {
+    const { status, body } = await analyzeModelReply(t, JSON.stringify(model));
+    assert.equal(status, 502);
+    assert.equal(body.code, 'insufficient_observations');
+    assert.equal(body.data, undefined);
+  }
+});
+
+test('one concrete visual observation can complete an analysis with zero issues', async (t) => {
+  const { status, body } = await analyzeModelReply(t, '{"structuredExtraction":{"visibleObjects":["a red chair"]}}');
   assert.equal(status, 200);
-  assert.equal(body.data.overallCtrScore, 69);
-  assert.equal(body.data.revisionPlan.adjustDirectives[0].targetElement, 'Subject Scale & Focal Dominance');
+  assert.deepEqual(body.data.qaFindings, []);
 });
 
 test('analysis characterizes score capping for a model contradiction', async (t) => {
@@ -936,7 +944,7 @@ test('analysis characterizes score capping for a model contradiction', async (t)
 });
 
 test('analysis leaves the text hook optional for a textless thumbnail', async (t) => {
-  const { status, body } = await analyzeModelReply(t, '{"structuredExtraction":{"ocrText":[]}}');
+  const { status, body } = await analyzeModelReply(t, '{"structuredExtraction":{"ocrText":[],"visibleObjects":["a chair"]}}');
   assert.equal(status, 200);
   assert.equal(body.data.revisionPlan.addDirectives[0].targetElement, 'Directional Lighting & Edge Separation');
   assert.equal(body.data.revisionPlan.addDirectives[0].suggestedText, '');
@@ -1000,7 +1008,7 @@ test('QA does not turn textlessness into a finding', async (t) => {
 test('QA excludes general fallbacks, fixed overlays and unsupported commentary', async (t) => {
   const { body } = await analyzeModelReply(t, JSON.stringify({
     weaknesses: ['The layout may be busy.'],
-    structuredExtraction: { brands: { hasConflict: true } },
+    structuredExtraction: { visibleObjects: ['a chair'], brands: { hasConflict: true } },
     revisionPlan: {
       addDirectives: [{ targetElement: 'Duration Badge', instruction: 'Add a timestamp' }],
       removeDirectives: [{ targetElement: 'Duration Badge', instruction: 'Clear the timestamp' }],
@@ -2035,7 +2043,7 @@ test('only one concurrent development request reserves the last quota unit', asy
   const fetch = t.mock.method(globalThis, 'fetch', async () => {
     entered();
     await pending;
-    return Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] });
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"structuredExtraction":{"visibleObjects":["a chair"]}}' }] } }] });
   });
   const req = { method: 'POST', ip, body: { videoTitle: 'Synthetic title', videoTopic: 'Synthetic topic' } };
   const first = createResponse();
@@ -2057,7 +2065,7 @@ test('only one concurrent development request reserves the last quota unit', asy
 function configureMockRedis(t: TestContext) {
   t.mock.method(console, 'warn', () => {});
   const values = {
-    VERCEL: '1', VERCEL_ENV: 'preview', NODE_ENV: 'production',
+    VERCEL: '1', VERCEL_ENV: 'preview', NODE_ENV: 'production', AI_PROJECT_DAILY_MODEL_ATTEMPTS: '100',
     THUMBMASTER_QUOTA_REDIS_REST_URL: 'https://redis-fixture.invalid',
     THUMBMASTER_QUOTA_REDIS_REST_TOKEN: 'preview-mock-only',
     UPSTASH_REDIS_KV_REST_API_URL: 'https://legacy-fixture.invalid',
@@ -2081,18 +2089,19 @@ test('Preview quota permits only the last concurrent reservation and resets at U
   const keys = new Set<string>();
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (String(url).startsWith('https://redis-fixture.invalid')) {
-      const [command, script, keyCount, key, limit] = JSON.parse(String(options?.body));
+      const [command, script, keyCount, key, projectKey, limit] = JSON.parse(String(options?.body));
       assert.equal(command, 'EVAL');
       assert.match(script, /redis.call\('TIME'\)/);
       assert.match(script, /redis.call\('EXPIREAT', KEYS\[1\], reset\)/);
-      assert.equal(keyCount, '1');
-      assert.match(key, /^thumbmaster:daily:v1:[0-9a-f]{64}$/);
+      assert.equal(keyCount, '2');
+      assert.equal(projectKey, 'thumbmaster:{daily}:project');
+      assert.match(key, /^thumbmaster:\{daily\}:identity:[0-9a-f]{64}$/);
       keys.add(key);
       if (storedDay !== day) { storedDay = day; storedCount = 0; }
       return Response.json({ result: [storedCount >= Number(limit) ? -1 : ++storedCount, (day + 1) * 86400] });
     }
     aiCalls++;
-    return Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] });
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"structuredExtraction":{"visibleObjects":["a chair"]}}' }] } }] });
   });
   const request = { method: 'POST', ip: '192.0.2.31', body: { videoTitle: 'Example', videoTopic: 'Example' } };
   const submit = async () => {
@@ -2265,7 +2274,7 @@ test('QA branch Preview reaches Gemini without Redis and shares five reservation
   const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
   const fetch = t.mock.method(globalThis, 'fetch', async (url) => {
     assert.equal(new URL(String(url)).hostname, 'generativelanguage.googleapis.com');
-    return Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] });
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"structuredExtraction":{"visibleObjects":["a chair"]}}' }] } }] });
   });
   const submit = async (i: number) => {
     const res = createResponse();
@@ -2287,4 +2296,96 @@ test('QA branch Preview reaches Gemini without Redis and shares five reservation
   delete process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
   assert.equal((await submit(8)).statusCode, 503);
   assert.equal(fetch.mock.calls.length, 5);
+});
+
+test('QA and the revision checklist apply the same quantity and unit comparison', async (t) => {
+  const { getQaRevisionItems } = await import('../src/utils/qa-revisions.js');
+  for (const [category, title, thumbnail, different] of [
+    ['numeric_conflict', '1000', '1K', false], ['brand_conflict', '1000', '1K', false],
+    ['numeric_conflict', '3', '5', true], ['numeric_conflict', '3 kg', '5', false],
+    ['numeric_conflict', '$3', '5%', false], ['brand_conflict', '3 kg', '5', false],
+    ['numeric_conflict', '3 m', '5', false],
+  ] as const) {
+    const contradiction = { ...numericContradiction, type: category, titleValue: title, thumbnailValue: thumbnail };
+    const { body, status } = await analyzeModelReply(t, JSON.stringify({ contradictions: [contradiction] }));
+    assert.equal(status, 200);
+    assert.equal(body.data.qaFindings.length, Number(different));
+    assert.equal(body.data.contradictions.filter((c: {type: string}) => c.type === category).length, Number(different));
+    assert.equal(getQaRevisionItems(body.data.qaFindings).length, Number(different));
+    const [old] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
+    const legacy = { ...old, category, evidence: old.evidence.map(e => ({
+      ...e, value: e.source === 'title' ? title : thumbnail,
+    })) };
+    assert.equal(getQaRevisionItems([legacy]).length, Number(different));
+  }
+});
+
+test('the paid handler reserves a project unit before each model attempt and fails closed on fallback', async (t) => {
+  configureMockRedis(t);
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  let sequence: string[] = [];
+  let scenario = '';
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).startsWith('https://redis-fixture.invalid')) {
+      const attempt = JSON.parse(String(options?.body)).at(-1);
+      sequence.push(attempt);
+      if (attempt === 'fallback' && scenario === 'outage') throw new Error('Store unavailable');
+      const exhausted = scenario === 'full' || (attempt === 'fallback' && scenario === 'last');
+      return Response.json({ result: [exhausted ? -2 : 1, 20002 * 86400] });
+    }
+    sequence.push('model');
+    if (!sequence.includes('fallback')) return Response.json({ error: { code: 503 } }, { status: 503 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"structuredExtraction":{"visibleObjects":["chair"]}}' }] } }] });
+  });
+  for (const [mode, expected, calls] of [
+    ['full', 429, ['first']], ['outage', 503, ['first', 'model', 'fallback']],
+    ['last', 429, ['first', 'model', 'fallback']], ['available', 200, ['first', 'model', 'fallback', 'model']],
+  ] as const) {
+    scenario = mode;
+    sequence = [];
+    const res = createResponse();
+    await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '192.0.2.11', body: { videoTitle: 'Fixture', videoTopic: 'Fixture' } }, res);
+    assert.equal(res.statusCode, expected);
+    assert.deepEqual(sequence, calls);
+  }
+  for (const invalid of ['', '0', '1.2', 'unconfigured']) {
+    process.env.AI_PROJECT_DAILY_MODEL_ATTEMPTS = invalid;
+    const res = createResponse();
+    sequence = [];
+    await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '192.0.2.11', body: { videoTitle: 'Fixture', videoTopic: 'Fixture' } }, res);
+    assert.equal(res.statusCode, 503);
+    assert.deepEqual(sequence, []);
+  }
+});
+
+test('the beta concept alias shares the project attempt budget for its fallback', async (t) => {
+  configureMockRedis(t);
+  for (const [key, value] of Object.entries({
+    SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: 'mock-only',
+  })) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  const { default: handler } = await import('../api/generate-thumbnail.js');
+  const events: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).includes('supabase-fixture.invalid')) {
+      return Response.json({ id: 'fixture-user', app_metadata: { thumbnail_concept_beta: true } });
+    }
+    if (String(url).startsWith('https://redis-fixture.invalid')) {
+      const command = JSON.parse(String(options?.body));
+      assert.equal(command[4], 'thumbmaster:{daily}:project');
+      events.push(command.at(-1));
+      return Response.json({ result: [command.at(-1) === 'fallback' ? -2 : 1, 20002 * 86400] });
+    }
+    events.push('model');
+    return Response.json({ error: { code: 503 } }, { status: 503 });
+  });
+  const res = createResponse();
+  const req = { method: 'POST', headers: { authorization: 'Bearer fixture-token' },
+    body: { videoTitle: 'Fixture', videoTopic: 'Fixture' } };
+  await handler(req as Parameters<typeof handler>[0], res as unknown as Parameters<typeof handler>[1]);
+  assert.equal(res.statusCode, 429);
+  assert.deepEqual(events, ['first', 'model', 'fallback']);
 });

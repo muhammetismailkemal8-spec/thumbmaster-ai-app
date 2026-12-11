@@ -1,3 +1,4 @@
+import { qaValuesDiffer } from '../src/utils/qa-values.js';
 import { qaRuleKey } from '../src/utils/qa-identity.js';
 import { isEstimatedQaRegion } from '../src/utils/qa-regions.js';
 import { createHash } from 'node:crypto';
@@ -101,7 +102,7 @@ function comparison(
   category: QaCategory, title: unknown, thumbnail: unknown, description: string,
   severity: Candidate['severity'], checkType: Candidate['checkType'] = 'ai_assessment',
 ): Candidate[] {
-  if (!hasText(title) || !hasText(thumbnail) || canonical(title) === canonical(thumbnail)) return [];
+  if (!hasText(title) || !hasText(thumbnail) || !qaValuesDiffer(category, title, thumbnail)) return [];
   return [{
     category, severity, checkType, confidence: 'medium', description,
     evidence: [

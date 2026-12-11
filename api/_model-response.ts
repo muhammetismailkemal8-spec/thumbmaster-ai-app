@@ -40,3 +40,16 @@ export function validModelObject(value: unknown, schema: Shape = { type: Type.OB
 
   return check(value, schema, 0);
 }
+
+
+// Read the raw response before legacy defaults can create apparent observations.
+export function hasAnalysisObservation(data: Record<string, any>): boolean {
+  const text = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+  const extraction = data.structuredExtraction;
+  const evidence = [extraction?.ocrText, extraction?.visibleObjects,
+    extraction?.numbersAndQuantities?.thumbnailNumbers, extraction?.brands?.thumbnailBrands,
+    extraction?.productModels?.thumbnailModels];
+  return evidence.some(values => Array.isArray(values) && values.some(text)) ||
+    (Array.isArray(data.contradictions) && data.contradictions.some(item =>
+      item && text(item.description) && text(item.thumbnailValue) && text(item.titleValue)));
+}

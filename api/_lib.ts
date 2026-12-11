@@ -1,6 +1,7 @@
+import { qaValuesDiffer } from '../src/utils/qa-values.js';
 import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
 import { matchesImageContainer } from './_image-structure.js';
-import { modelResponseFitsBudget, validModelObject } from './_model-response.js';
+import { hasAnalysisObservation, modelResponseFitsBudget, validModelObject } from './_model-response.js';
 import { isIP } from 'node:net';
 import { normalizeViewerInstinct } from '../src/utils/viewer-instinct.js';
 import { VIEWER_INSTINCT_KINDS } from '../src/types.js';
@@ -517,7 +518,10 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   let clarity = normalizeCategoryScore(input.clarity, 65);
   let titleThumbnailAlignment = normalizeCategoryScore(input.titleThumbnailAlignment, 75);
 
-  const contradictions: any[] = Array.isArray(input.contradictions) ? [...input.contradictions] : [];
+  const contradictions: any[] = (Array.isArray(input.contradictions) ? input.contradictions : []).filter(item =>
+    (item.type !== 'numeric_conflict' && item.type !== 'brand_conflict') ||
+    (typeof item.titleValue === 'string' && typeof item.thumbnailValue === 'string' &&
+      qaValuesDiffer(item.type, item.titleValue, item.thumbnailValue)));
   const extraction: any = input.structuredExtraction ? { ...input.structuredExtraction } : {};
   const alignmentDetails: any = input.alignmentDetails ? { ...input.alignmentDetails } : {};
 
@@ -596,7 +600,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
     const thumbVal = Array.isArray(extraction.numbersAndQuantities.thumbnailNumbers)
       ? extraction.numbersAndQuantities.thumbnailNumbers.join(', ')
       : 'Thumbnail quantity';
-    if (!contradictions.some((c) => c.type === 'numeric_conflict')) {
+    if (qaValuesDiffer('numeric_conflict', titleVal, thumbVal) && !contradictions.some((c) => c.type === 'numeric_conflict')) {
       contradictions.push({
         type: 'numeric_conflict',
         severity: 'critical',
@@ -611,7 +615,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   if (extraction.brands?.hasConflict) {
     const titleVal = Array.isArray(extraction.brands.titleBrands) ? extraction.brands.titleBrands.join(', ') : 'Title brand';
     const thumbVal = Array.isArray(extraction.brands.thumbnailBrands) ? extraction.brands.thumbnailBrands.join(', ') : 'Thumbnail brand';
-    if (!contradictions.some((c) => c.type === 'brand_conflict')) {
+    if (qaValuesDiffer('brand_conflict', titleVal, thumbVal) && !contradictions.some((c) => c.type === 'brand_conflict')) {
       contradictions.push({
         type: 'brand_conflict',
         severity: 'critical',
@@ -917,6 +921,20 @@ async function reserveDailyQuota(key: string, limit: number, localPreview = fals
   return record ? { state: 'reserved', ...record } : { state: 'exhausted', resetTime };
 }
 
+class FallbackQuotaError extends Error {
+  constructor(readonly reservation: Exclude<QuotaReservation, { state: 'reserved' }>, readonly limit: number) {
+    super('Fallback quota reservation failed');
+  }
+}
+
+function fallbackReservation(key: string, limit: number, localPreview = false) {
+  if (localPreview || !distributedQuotaRequired()) return undefined;
+  return async () => {
+    const result = await reserveUpstashQuota(key, limit, 'fallback');
+    if (result.state !== 'reserved') throw new FallbackQuotaError(result, limit);
+  };
+}
+
 function rejectQuota(req: any, res: any, reservation: Exclude<QuotaReservation, { state: 'reserved' }>, limit: number) {
   if (reservation.state === 'unavailable') {
     const header = process.env.VERCEL === '1' ? req.headers?.['x-vercel-id'] : undefined;
@@ -928,6 +946,9 @@ function rejectQuota(req: any, res: any, reservation: Exclude<QuotaReservation, 
   }
   const retryAfter = Math.max(1, Math.ceil((reservation.resetTime - Date.now()) / 1000));
   res.setHeader('Retry-After', String(retryAfter));
+  if (reservation.scope === 'project') return res.status(429).json({
+    success: false, error: 'Daily service capacity reached. Please try again after midnight UTC.', retryAfterSeconds: retryAfter,
+  });
   return res.status(429).json({
     success: false, error: 'Daily quota reached. Quota resets at midnight UTC.',
     retryAfter, retryAfterSeconds: retryAfter,
@@ -950,6 +971,7 @@ export function getGenAIClient(): GoogleGenAI {
 }
 
 export interface GenAIFallbackOptions {
+  reserveFallback?: () => Promise<void>;
   systemInstruction?: string;
   contents: any;
   responseSchema?: any;
@@ -970,6 +992,8 @@ export async function generateContentWithFallback(
   let lastError: any = null;
 
   for (let i = 0; i < candidateModels.length; i++) {
+    signal.throwIfAborted();
+    if (i > 0) await options.reserveFallback?.();
     signal.throwIfAborted();
     const { model, thinkingBudget } = candidateModels[i];
     try {
@@ -1474,6 +1498,7 @@ Category / Niche: "${category || 'General'}"`;
     parts.push({ text: userPrompt });
 
     const analysisOptions: GenAIFallbackOptions = {
+      reserveFallback: fallbackReservation(key, allowedLimit, localPreview),
         systemInstruction,
         contents: { parts },
         responseMimeType: 'application/json',
@@ -1953,6 +1978,10 @@ Category / Niche: "${category || 'General'}"`;
     const parsed = parseAnalyzeModelResponse(resultText, analysisOptions.responseSchema);
     if (parsed.ok === false) return res.status(502).json(parsed.body);
     const parsedData = parsed.data;
+    if (!hasAnalysisObservation(parsedData)) {
+      return res.status(502).json({ success: false, code: 'insufficient_observations',
+        error: 'The model returned too little evidence to assess this thumbnail. Please try again.' });
+    }
 
     // ========================================================================
     // TRANSPARENT DETERMINISTIC HEURISTIC SCORING & CONTRADICTION ENGINE
@@ -2287,6 +2316,7 @@ Category / Niche: "${category || 'General'}"`;
       },
     });
   } catch (error: any) {
+    if (error instanceof FallbackQuotaError) return rejectQuota(req, res, error.reservation, error.limit);
     console.error('Thumbnail analysis request failed.');
     let errorMessage = 'An unexpected error occurred during thumbnail analysis. Please try again.';
     if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
@@ -2447,6 +2477,7 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       {
         systemInstruction,
         contents: userPrompt,
+        reserveFallback: fallbackReservation(key, allowedLimit),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -2645,6 +2676,7 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       },
     });
   } catch (error: any) {
+    if (error instanceof FallbackQuotaError) return rejectQuota(req, res, error.reservation, error.limit);
     console.error('Thumbnail concept request failed.');
     let errorMessage = 'An unexpected error occurred while generating thumbnail concept. Please try again.';
     if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {

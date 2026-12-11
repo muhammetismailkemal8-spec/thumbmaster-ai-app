@@ -1,3 +1,4 @@
+import { qaValuesDiffer } from './qa-values.js';
 import type { QaFinding, RevisionProgress } from '../types.js';
 
 const actionableCategories = new Set(['numeric_conflict', 'brand_conflict', 'model_conflict']);
@@ -33,7 +34,7 @@ export function getQaRevisionItems(findings: readonly QaFinding[] | undefined): 
 
     const thumbnailValue = onlyEvidenceValue(finding, 'thumbnail');
     const titleValue = onlyEvidenceValue(finding, 'title');
-    if (!thumbnailValue || !titleValue || normalize(thumbnailValue) === normalize(titleValue)) continue;
+    if (!thumbnailValue || !titleValue || !qaValuesDiffer(finding.category, thumbnailValue, titleValue)) continue;
 
     seenFindings.add(finding.id);
     const key = normalize(thumbnailValue);
