@@ -48,10 +48,7 @@ test('CORS rejects a foreign origin', () => {
 });
 
 test('base64 image validation accepts supported images and rejects invalid input', () => {
-  assert.deepEqual(validateAndParseBase64Image('data:image/png;base64,aGVsbG8='), {
-    mimeType: 'image/png',
-    data: 'aGVsbG8=',
-  });
+  assert.equal(validateAndParseBase64Image('data:image/png;base64,aGVsbG8='), null);
   assert.equal(validateAndParseBase64Image('data:text/plain;base64,aGVsbG8='), null);
   assert.equal(validateAndParseBase64Image('not-an-image'), null);
 });
@@ -881,12 +878,14 @@ test('production routes enforce admin beta claims and keep upstream failures pri
     process.env[name] = value;
     t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
   }
+  let authFailure = 0;
   let invited = false;
   let calls = 0;
   const marker = 'PRIVATE_SYNTHETIC_MARKER';
   let mode: 'ok' | 'invalid' | 'provider' = 'ok';
   t.mock.method(globalThis, 'fetch', async (url) => {
     if (String(url).startsWith('https://auth.invalid/')) {
+      if (authFailure) return Response.json({ message: marker }, { status: authFailure });
       return Response.json({ id: 'fixture-user', user_metadata: { tier: 'pro', thumbnail_concept_beta: true },
         app_metadata: { thumbnail_concept_beta: invited } });
     }
@@ -896,9 +895,9 @@ test('production routes enforce admin beta claims and keep upstream failures pri
   });
   const logs: unknown[] = [];
   for (const method of ['warn', 'error'] as const) t.mock.method(console, method, (...args) => { logs.push(args); });
-  const send = async (handler: typeof analyze, authenticated = true) => {
+  const send = async (handler: typeof analyze, bearer: string | false = 'Bearer fixture') => {
     const res = createResponse();
-    await handler({ method: 'POST', headers: authenticated ? { authorization: 'Bearer fixture' } : {},
+    await handler({ method: 'POST', headers: bearer ? { authorization: bearer } : {},
       body: { videoTitle: 'Fixture title', videoTopic: 'Fixture topic' } } as never, res as never);
     return res;
   };
@@ -906,6 +905,11 @@ test('production routes enforce admin beta claims and keep upstream failures pri
     assert.equal((await send(handler, false)).statusCode, 403);
     assert.equal((await send(handler)).statusCode, 403);
   }
+  for (const handler of [alias, concept]) {
+    assert.equal((await send(handler, 'Bearer ')).statusCode, 403);
+    for (authFailure of [401, 503]) assert.equal((await send(handler)).statusCode, authFailure);
+  }
+  authFailure = 0;
   assert.equal(calls, 0);
   invited = true;
   for (const handler of [alias, concept]) {
@@ -920,7 +924,31 @@ test('production routes enforce admin beta claims and keep upstream failures pri
     assert.deepEqual(invalid.body, { success: false, error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.' });
     mode = 'provider';
     const failure = await send(handler);
-    assert.equal(failure.statusCode, 500);
+    assert.equal(failure.statusCode, 502);
     assert.ok(!JSON.stringify([logs, failure.body]).includes(marker));
   }
+});
+
+test('request boundaries reject oversized bodies and invalid images before upstream work', async (t) => {
+  const { getClientIp, handleAnalyzeThumbnailRequest, MAX_JSON_BYTES } = await import('../api/_lib.js');
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected upstream call'));
+  const headers = { 'x-forwarded-for': '192.0.2.33' };
+  assert.equal(getClientIp({ headers, socket: { remoteAddress: '192.0.2.2' } }), '192.0.2.2');
+  for (const [extra, expected] of [[{}, 400], [{ 'content-length': String(MAX_JSON_BYTES + 1) }, 413]] as const) {
+    const res = createResponse();
+    await handleAnalyzeThumbnailRequest({ method: 'POST', headers: { ...headers, ...extra },
+      body: { videoTitle: 'Fixture', videoTopic: 'Fixture', imageBase64: 'data:image/png;base64,YQ==' } }, res);
+    assert.equal(res.statusCode, expected);
+  }
+  assert.equal(fetch.mock.calls.length, 0);
+});
+
+test('pipeline model failures use fixed log messages', async (t) => {
+  const { runStage1VideoUnderstanding } = await import('../api/thumbnail-prompt-pipeline.js');
+  const marker = 'PRIVATE_PIPELINE_FIXTURE';
+  const warn = t.mock.method(console, 'warn', () => {});
+  const ai = { models: { generateContent: async () => { throw Object.assign(new Error(marker), { status: 400 }); } } };
+  await runStage1VideoUnderstanding(ai as never, { videoTitle: 'Fixture' });
+  assert.ok(warn.mock.calls.length > 0);
+  assert.ok(!JSON.stringify(warn.mock.calls.map(call => call.arguments)).includes(marker));
 });

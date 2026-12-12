@@ -6,13 +6,15 @@ import {
   handleAnalyzeThumbnailRequest,
   handleGenerateThumbnailConceptRequest,
   handleCors,
+  MAX_JSON_BYTES,
 } from './api/_lib.js';
 
 const app = express();
 const PORT = 3000;
 
 // Trust reverse proxy for accurate client IP identification
-app.set('trust proxy', 1);
+const hops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+if (Number.isInteger(hops) && hops > 0) app.set('trust proxy', hops);
 
 // ============================================================================
 // 1. SECURITY HEADERS (Helmet)
@@ -40,8 +42,7 @@ app.use('/api/', (req, res, next) => {
   next();
 });
 
-// JSON Body Parser with explicit size limit (max 15MB for base64 thumbnails)
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: MAX_JSON_BYTES, inflate: false }));
 
 // ============================================================================
 // 3. API ENDPOINTS (Shared with Vercel Serverless Handlers)
@@ -76,16 +77,16 @@ app.all(/^\/api(?:\/.*)?$/, (_req, res) => {
 // 4. GLOBAL ERROR HANDLER
 // ============================================================================
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('Unhandled server error:', err);
+  console.error('Request handling failed.');
 
   if (res.headersSent) {
     return;
   }
 
-  const isProd = process.env.NODE_ENV === 'production';
-  return res.status(err.status || 500).json({
+  const status = [400, 413, 415].includes(err.status) ? err.status : 500;
+  return res.status(status).json({
     success: false,
-    error: isProd ? 'Internal Server Error. Please try again later.' : (err.message || 'Unknown server error'),
+    error: status === 500 ? 'Internal server error.' : 'Invalid or unsupported request body.',
   });
 });
 
