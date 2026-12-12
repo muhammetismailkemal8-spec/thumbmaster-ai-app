@@ -963,12 +963,31 @@ export async function generateContentWithFallback(
 // ============================================================================
 // HANDLER 1: /api/analyze-thumbnail
 // ============================================================================
+// Opening this gate does not make the process-local quota a safe cost limit.
+// Enable only after shared identity/project reservations (including fallbacks),
+// provider spending controls and live acceptance tests have been verified.
+function productionAiClosed(): boolean {
+  const production = process.env.VERCEL_ENV === 'production' ||
+    (process.env.NODE_ENV === 'production' &&
+      !(process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'preview'));
+  return production && process.env.PRODUCTION_AI_ENABLED !== 'true';
+}
+
+function rejectDisabledProductionAi(res: any) {
+  return res.status(503).json({
+    success: false,
+    error: 'AI analysis and concept generation are temporarily unavailable. Please try again later.',
+  });
+}
+
 export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
   if (handleCors(req, res)) return;
 
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
+
+  if (productionAiClosed()) return rejectDisabledProductionAi(res);
 
   try {
     const authHeader = req.headers?.authorization || req.headers?.Authorization;
@@ -2219,6 +2238,8 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
+
+  if (productionAiClosed()) return rejectDisabledProductionAi(res);
 
   try {
     const authHeader = req.headers?.authorization || req.headers?.Authorization;

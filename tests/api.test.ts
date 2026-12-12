@@ -952,3 +952,41 @@ test('pipeline model failures use fixed log messages', async (t) => {
   assert.ok(warn.mock.calls.length > 0);
   assert.ok(!JSON.stringify(warn.mock.calls.map(call => call.arguments)).includes(marker));
 });
+
+test('Production gate blocks every paid route before auth or Gemini and leaves health available', async (t) => {
+  const routes = await Promise.all(['analyze-thumbnail', 'generate-thumbnail-concept', 'generate-thumbnail']
+    .map(name => import('../api/' + name + '.js')));
+  const { default: health } = await import('../api/health.js');
+  const names = ['NODE_ENV', 'VERCEL', 'VERCEL_ENV', 'PRODUCTION_AI_ENABLED'] as const;
+  const old = names.map(name => process.env[name]);
+  t.after(() => names.forEach((name, i) => { if (old[i] === undefined) delete process.env[name]; else process.env[name] = old[i]; }));
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('A closed gate must make no upstream call'));
+  for (const vercel of [true, false]) {
+    process.env.NODE_ENV = 'production';
+    if (vercel) { process.env.VERCEL = '1'; process.env.VERCEL_ENV = 'production'; }
+    else { delete process.env.VERCEL; delete process.env.VERCEL_ENV; }
+    for (const value of [undefined, '', 'false', 'TRUE', '1', ' true ']) {
+      if (value === undefined) delete process.env.PRODUCTION_AI_ENABLED;
+      else process.env.PRODUCTION_AI_ENABLED = value;
+      for (const route of routes) {
+        const res = createResponse();
+        await route.default({ method: 'POST', headers: { authorization: 'Bearer fixture' }, body: {} }, res);
+        assert.equal(res.statusCode, 503);
+        assert.deepEqual(res.body, { success: false,
+          error: 'AI analysis and concept generation are temporarily unavailable. Please try again later.' });
+      }
+    }
+    const res = createResponse();
+    await health({ method: 'GET', headers: {} } as never, res as never);
+    assert.equal(res.statusCode, 200);
+  }
+  assert.equal(fetch.mock.calls.length, 0);
+  // Preview still reaches ordinary input validation and beta authorization.
+  process.env.VERCEL = '1';
+  process.env.VERCEL_ENV = 'preview';
+  for (const [i, route] of routes.entries()) {
+    const res = createResponse();
+    await route.default({ method: 'POST', headers: {}, body: {} }, res);
+    assert.equal(res.statusCode, i === 0 ? 400 : 403);
+  }
+});
