@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { executeMultiStageThumbnailPromptPipeline } from './thumbnail-prompt-pipeline.js';
+import { isIP } from 'node:net';
+import { matchesImageContainer } from './_image-structure.js';
 
 /**
  * ============================================================================
@@ -18,6 +19,7 @@ export interface AuthUser {
   id: string;
   email?: string;
   tier?: 'free' | 'pro';
+  conceptBeta?: boolean;
 }
 
 export interface RateLimitRecord {
@@ -117,12 +119,12 @@ export function getSupabase(): SupabaseClient | null {
   return supabaseClient;
 }
 
-export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: AuthUser; error?: string }> {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: AuthUser; error?: string; status?: 503 }> {
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
     return { user: undefined };
   }
 
-  const token = authHeader.split(' ')[1]?.trim();
+  const token = /^Bearer ([^\s]+)$/.exec(authHeader)?.[1];
   if (!token) {
     return { user: undefined };
   }
@@ -134,23 +136,25 @@ export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: Au
 
   try {
     const { data, error } = await supabase.auth.getUser(token);
+    if (error && (!error.status || error.status >= 500)) return { error: 'Authentication service unavailable.', status: 503 };
     if (error || !data.user) {
       return { error: 'Unauthorized: Invalid or expired authentication token.' };
     }
 
-    const userMetadata = data.user.user_metadata || {};
-    const tier: 'free' | 'pro' = userMetadata.tier === 'pro' ? 'pro' : 'free';
+    const appMetadata = data.user.app_metadata || {};
+    const tier: 'free' | 'pro' = appMetadata.tier === 'pro' ? 'pro' : 'free';
 
     return {
       user: {
         id: data.user.id,
         email: data.user.email,
         tier,
+        conceptBeta: appMetadata.thumbnail_concept_beta === true,
       },
     };
   } catch (err) {
-    console.error('Supabase authentication error:', err);
-    return { error: 'Unauthorized: Failed to authenticate token.' };
+    console.error('Supabase authentication failed.');
+    return { error: 'Authentication service unavailable.', status: 503 };
   }
 }
 
@@ -167,20 +171,23 @@ export function handleCors(req: any, res: any): boolean {
   if (origin) {
     let originHost = '';
     try {
-      originHost = new URL(origin).host;
+      const parsedOrigin = new URL(origin);
+      if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+        res.status(400).json({ success: false, error: 'Invalid request origin.' });
+        return true;
+      }
+      originHost = parsedOrigin.host;
     } catch {
       res.status(400).json({ success: false, error: 'Invalid request origin.' });
       return true;
     }
 
-    const requestHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim();
+    const requestHost = String(req.headers?.host || '').split(',')[0].trim();
     const isSameOrigin = Boolean(requestHost && originHost === requestHost);
     const isConfiguredOrigin = configuredOrigins.includes(origin.replace(/\/$/, ''));
     const isLocalDevelopment = process.env.NODE_ENV !== 'production' && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(originHost);
 
-    const isCloudRunOrGoogleOrigin = originHost.endsWith('.run.app') || originHost.endsWith('.google.com');
-
-    if (!isSameOrigin && !isConfiguredOrigin && !isLocalDevelopment && !isCloudRunOrGoogleOrigin) {
+    if (!isSameOrigin && !isConfiguredOrigin && !isLocalDevelopment) {
       res.status(403).json({ success: false, error: 'Origin not allowed.' });
       return true;
     }
@@ -200,58 +207,57 @@ export function handleCors(req: any, res: any): boolean {
   return false;
 }
 
-export async function parseBody(req: any): Promise<any> {
-  if (req.body && typeof req.body === 'object') {
-    return req.body;
+export const MAX_JSON_BYTES = 4 * 1024 * 1024;
+
+class RequestBodyError extends Error {
+  constructor(public readonly status: 400 | 413 | 415) {
+    super(status === 413 ? 'Request payload too large.' :
+      status === 415 ? 'Compressed request bodies are not supported.' : 'Invalid JSON body in request.');
+  }
+}
+
+export async function parseBody(req: any): Promise<Record<string, unknown>> {
+  const encoding = req.headers?.['content-encoding'];
+  if (encoding && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity')) throw new RequestBodyError(415);
+  if (Number(req.headers?.['content-length']) > MAX_JSON_BYTES) throw new RequestBodyError(413);
+  let body: unknown = req.body;
+
+  if (body === undefined) {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const stream = typeof req.iterator === 'function' ? req.iterator({ destroyOnReturn: false }) : req;
+    for await (const chunk of stream) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > MAX_JSON_BYTES) break;
+      chunks.push(bytes);
+    }
+    if (size > MAX_JSON_BYTES) {
+      req.resume?.();
+      throw new RequestBodyError(413);
+    }
+    body = Buffer.concat(chunks).toString('utf8');
   }
 
-  if (typeof req.body === 'string' && req.body.trim().length > 0) {
+  if (typeof body === 'string') {
+    if (Buffer.byteLength(body) > MAX_JSON_BYTES) throw new RequestBodyError(413);
     try {
-      return JSON.parse(req.body);
+      body = body.trim() ? JSON.parse(body) : {};
     } catch {
-      throw new Error('Invalid JSON payload');
+      throw new RequestBodyError(400);
     }
   }
-
-  // Stream fallback if body has not been parsed by serverless runtime
-  return new Promise((resolve, reject) => {
-    let raw = '';
-    req.on('data', (chunk: any) => {
-      raw += chunk;
-      if (raw.length > 4 * 1024 * 1024) {
-        reject(new Error('Request payload too large'));
-        req.destroy?.();
-      }
-    });
-    req.on('end', () => {
-      if (!raw || raw.trim().length === 0) {
-        return resolve({});
-      }
-      try {
-        resolve(JSON.parse(raw));
-      } catch (err) {
-        reject(new Error('Invalid JSON payload'));
-      }
-    });
-    req.on('error', reject);
-  });
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new RequestBodyError(400);
+  if (Buffer.byteLength(JSON.stringify(body)) > MAX_JSON_BYTES) throw new RequestBodyError(413);
+  return body as Record<string, unknown>;
 }
 
 export function getClientIp(req: any): string {
-  const forwarded = req.headers?.['x-forwarded-for'];
-  if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0].trim();
-  }
-  return (
-    req.headers?.['x-real-ip'] ||
-    req.socket?.remoteAddress ||
-    req.connection?.remoteAddress ||
-    req.ip ||
-    'unknown-ip'
-  );
+  // Express resolves the configured proxy hop. Vercel's own header is used only
+  // on that runtime. Other deployments fall back to the transport address.
+  const vercelAddress = process.env.VERCEL === '1' ? req.headers?.['x-vercel-forwarded-for'] : undefined;
+  const candidates = [req.ip, vercelAddress, req.socket?.remoteAddress, req.connection?.remoteAddress];
+  return candidates.find(address => typeof address === 'string' && isIP(address)) ?? 'unknown-ip';
 }
 
 // ============================================================================
@@ -298,9 +304,12 @@ export function validateAndParseBase64Image(imageBase64: unknown): { mimeType: s
 
   const mimeType = matches[1] === 'image/jpg' ? 'image/jpeg' : matches[1];
   const data = matches[3];
+  if (data.length % 4 !== 0) return null;
   const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
   const decodedBytes = Math.floor((data.length * 3) / 4) - padding;
   if (decodedBytes > 2.5 * 1024 * 1024) return null;
+  const bytes = Buffer.from(data, 'base64');
+  if (bytes.toString('base64') !== data || !matchesImageContainer(bytes, mimeType)) return null;
   return { mimeType, data };
 }
 
@@ -879,6 +888,7 @@ export function getGenAIClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      retryOptions: { attempts: 1 },
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -938,8 +948,8 @@ export async function generateContentWithFallback(
       throw new Error(`Model ${model} returned an empty text payload.`);
     } catch (err: any) {
       lastError = err;
-      const status = err?.status || err?.code || 'unknown';
-      console.warn(`[${operationName}] Model ${model} failed (status: ${status}): ${err?.message}`);
+      if ([400, 401, 403].includes(Number(err?.status))) throw err;
+      console.warn(`[${operationName}] Model ${model} failed.`);
       if (i < candidateModels.length - 1) {
         console.warn(`[${operationName}] Switching to fallback model: ${candidateModels[i + 1].model}...`);
         await new Promise((resolve) => setTimeout(resolve, 350));
@@ -953,6 +963,23 @@ export async function generateContentWithFallback(
 // ============================================================================
 // HANDLER 1: /api/analyze-thumbnail
 // ============================================================================
+// Opening this gate does not make the process-local quota a safe cost limit.
+// Enable only after shared identity/project reservations (including fallbacks),
+// provider spending controls and live acceptance tests have been verified.
+function productionAiClosed(): boolean {
+  const production = process.env.VERCEL_ENV === 'production' ||
+    (process.env.NODE_ENV === 'production' &&
+      !(process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'preview'));
+  return production && process.env.PRODUCTION_AI_ENABLED !== 'true';
+}
+
+function rejectDisabledProductionAi(res: any) {
+  return res.status(503).json({
+    success: false,
+    error: 'AI analysis and concept generation are temporarily unavailable. Please try again later.',
+  });
+}
+
 export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
   if (handleCors(req, res)) return;
 
@@ -960,11 +987,13 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
 
+  if (productionAiClosed()) return rejectDisabledProductionAi(res);
+
   try {
     const authHeader = req.headers?.authorization || req.headers?.Authorization;
     const authResult = await verifyAuthHeader(authHeader);
     if (authResult.error) {
-      return res.status(401).json({ success: false, error: authResult.error });
+      return res.status(authResult.status ?? 401).json({ success: false, error: authResult.error });
     }
 
     const user = authResult.user;
@@ -1007,7 +1036,8 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     let body: any;
     try {
       body = await parseBody(req);
-    } catch {
+    } catch (error) {
+      if (error instanceof RequestBodyError) return res.status(error.status).json({ success: false, error: error.message });
       return res.status(400).json({ success: false, error: 'Invalid JSON body in request.' });
     }
 
@@ -1742,8 +1772,9 @@ Category / Niche: "${category || 'General'}"`;
     let parsedData: any;
     try {
       parsedData = cleanAndParseJson(resultText);
+      if (!parsedData || typeof parsedData !== 'object' || Array.isArray(parsedData)) throw new Error('Invalid model object');
     } catch (parseErr) {
-      console.error('Failed to parse AI response JSON in analyze-thumbnail:', parseErr, resultText);
+      console.error('Rejected invalid model response in analyze-thumbnail.');
       return res.status(502).json({
         success: false,
         error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
@@ -2172,7 +2203,7 @@ Category / Niche: "${category || 'General'}"`;
       },
     });
   } catch (error: any) {
-    console.error('Server error in analyze-thumbnail:', error);
+    console.error('Request failed in analyze-thumbnail.');
     let errorMessage = 'An unexpected error occurred during thumbnail analysis. Please try again.';
     if (error?.message?.includes('GEMINI_API_KEY')) {
       errorMessage = 'Server Configuration Error: GEMINI_API_KEY is not set.';
@@ -2189,11 +2220,9 @@ Category / Niche: "${category || 'General'}"`;
       error?.message?.includes('RESOURCE_EXHAUSTED')
     ) {
       errorMessage = 'AI rate limit reached. Please wait a moment and try again.';
-    } else if (error?.message) {
-      errorMessage = `Thumbnail analysis failed: ${error.message}`;
     }
 
-    return res.status(500).json({
+    return res.status(error?.status === 429 || error?.status === 503 ? 503 : error?.status ? 502 : 500).json({
       success: false,
       error: errorMessage,
     });
@@ -2210,14 +2239,17 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
 
+  if (productionAiClosed()) return rejectDisabledProductionAi(res);
+
   try {
     const authHeader = req.headers?.authorization || req.headers?.Authorization;
     const authResult = await verifyAuthHeader(authHeader);
     if (authResult.error) {
-      return res.status(401).json({ success: false, error: authResult.error });
+      return res.status(authResult.status ?? 401).json({ success: false, error: authResult.error });
     }
 
     const user = authResult.user;
+    if (!user?.conceptBeta) return res.status(403).json({ success: false, error: 'Concept beta access is required.' });
     const endpointPath = '/api/generate-thumbnail-concept';
     const limits = TIER_LIMITS[endpointPath];
 
@@ -2256,7 +2288,8 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     let body: any;
     try {
       body = await parseBody(req);
-    } catch {
+    } catch (error) {
+      if (error instanceof RequestBodyError) return res.status(error.status).json({ success: false, error: error.message });
       return res.status(400).json({ success: false, error: 'Invalid JSON body in request.' });
     }
 
@@ -2511,8 +2544,9 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
     let parsedData: any;
     try {
       parsedData = cleanAndParseJson(resultText);
+      if (!parsedData || typeof parsedData !== 'object' || Array.isArray(parsedData)) throw new Error('Invalid model object');
     } catch (parseErr) {
-      console.error('Failed to parse AI response JSON in generate-thumbnail-concept:', parseErr, resultText);
+      console.error('Rejected invalid model response in generate-thumbnail-concept.');
       return res.status(502).json({
         success: false,
         error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
@@ -2539,7 +2573,7 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       },
     });
   } catch (error: any) {
-    console.error('Server error in generate-thumbnail-concept:', error);
+    console.error('Request failed in generate-thumbnail-concept.');
     let errorMessage = 'An unexpected error occurred while generating thumbnail concept. Please try again.';
     if (error?.message?.includes('GEMINI_API_KEY')) {
       errorMessage = 'Server Configuration Error: GEMINI_API_KEY is not set.';
@@ -2556,11 +2590,9 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       error?.message?.includes('RESOURCE_EXHAUSTED')
     ) {
       errorMessage = 'AI rate limit exceeded. Please wait a moment and try again.';
-    } else if (error?.message) {
-      errorMessage = `Thumbnail generation failed: ${error.message}`;
     }
 
-    return res.status(500).json({
+    return res.status(error?.status === 429 || error?.status === 503 ? 503 : error?.status ? 502 : 500).json({
       success: false,
       error: errorMessage,
     });

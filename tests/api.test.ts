@@ -48,10 +48,7 @@ test('CORS rejects a foreign origin', () => {
 });
 
 test('base64 image validation accepts supported images and rejects invalid input', () => {
-  assert.deepEqual(validateAndParseBase64Image('data:image/png;base64,aGVsbG8='), {
-    mimeType: 'image/png',
-    data: 'aGVsbG8=',
-  });
+  assert.equal(validateAndParseBase64Image('data:image/png;base64,aGVsbG8='), null);
   assert.equal(validateAndParseBase64Image('data:text/plain;base64,aGVsbG8='), null);
   assert.equal(validateAndParseBase64Image('not-an-image'), null);
 });
@@ -870,3 +867,126 @@ test('analysis-driven prompt generation: directly executes diagnostic improvemen
 
 
 
+
+test('production routes enforce admin beta claims and keep upstream failures private', async (t) => {
+  const { default: concept } = await import('../api/generate-thumbnail-concept.js');
+  const { default: alias } = await import('../api/generate-thumbnail.js');
+  const { default: analyze } = await import('../api/analyze-thumbnail.js');
+  const config = { SUPABASE_URL: 'https://auth.invalid', SUPABASE_ANON_KEY: 'fixture', GEMINI_API_KEY: 'fixture' };
+  for (const [name, value] of Object.entries(config)) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+  let authFailure = 0;
+  let invited = false;
+  let calls = 0;
+  const marker = 'PRIVATE_SYNTHETIC_MARKER';
+  let mode: 'ok' | 'invalid' | 'provider' = 'ok';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).startsWith('https://auth.invalid/')) {
+      if (authFailure) return Response.json({ message: marker }, { status: authFailure });
+      return Response.json({ id: 'fixture-user', user_metadata: { tier: 'pro', thumbnail_concept_beta: true },
+        app_metadata: { thumbnail_concept_beta: invited } });
+    }
+    calls++;
+    if (mode === 'provider') return Response.json({ error: { code: 400, message: marker } }, { status: 400 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: mode === 'ok' ? '{"conceptTitle":"Fixture"}' : marker }] } }] });
+  });
+  const logs: unknown[] = [];
+  for (const method of ['warn', 'error'] as const) t.mock.method(console, method, (...args) => { logs.push(args); });
+  const send = async (handler: typeof analyze, bearer: string | false = 'Bearer fixture') => {
+    const res = createResponse();
+    await handler({ method: 'POST', headers: bearer ? { authorization: bearer } : {},
+      body: { videoTitle: 'Fixture title', videoTopic: 'Fixture topic' } } as never, res as never);
+    return res;
+  };
+  for (const handler of [alias, concept]) {
+    assert.equal((await send(handler, false)).statusCode, 403);
+    assert.equal((await send(handler)).statusCode, 403);
+  }
+  for (const handler of [alias, concept]) {
+    assert.equal((await send(handler, 'Bearer ')).statusCode, 403);
+    for (authFailure of [401, 503]) assert.equal((await send(handler)).statusCode, authFailure);
+  }
+  authFailure = 0;
+  assert.equal(calls, 0);
+  invited = true;
+  for (const handler of [alias, concept]) {
+    const res = await send(handler);
+    assert.equal(res.statusCode, 200);
+    assert.equal((res.body as { quota: { limit: number } }).quota.limit, 50);
+  }
+  for (const handler of [concept, analyze]) {
+    mode = 'invalid';
+    const invalid = await send(handler);
+    assert.equal(invalid.statusCode, 502);
+    assert.deepEqual(invalid.body, { success: false, error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.' });
+    mode = 'provider';
+    const failure = await send(handler);
+    assert.equal(failure.statusCode, 502);
+    assert.ok(!JSON.stringify([logs, failure.body]).includes(marker));
+  }
+});
+
+test('request boundaries reject oversized bodies and invalid images before upstream work', async (t) => {
+  const { getClientIp, handleAnalyzeThumbnailRequest, MAX_JSON_BYTES } = await import('../api/_lib.js');
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected upstream call'));
+  const headers = { 'x-forwarded-for': '192.0.2.33' };
+  assert.equal(getClientIp({ headers, socket: { remoteAddress: '192.0.2.2' } }), '192.0.2.2');
+  for (const [extra, expected] of [[{}, 400], [{ 'content-length': String(MAX_JSON_BYTES + 1) }, 413]] as const) {
+    const res = createResponse();
+    await handleAnalyzeThumbnailRequest({ method: 'POST', headers: { ...headers, ...extra },
+      body: { videoTitle: 'Fixture', videoTopic: 'Fixture', imageBase64: 'data:image/png;base64,YQ==' } }, res);
+    assert.equal(res.statusCode, expected);
+  }
+  assert.equal(fetch.mock.calls.length, 0);
+});
+
+test('pipeline model failures use fixed log messages', async (t) => {
+  const { runStage1VideoUnderstanding } = await import('../api/thumbnail-prompt-pipeline.js');
+  const marker = 'PRIVATE_PIPELINE_FIXTURE';
+  const warn = t.mock.method(console, 'warn', () => {});
+  const ai = { models: { generateContent: async () => { throw Object.assign(new Error(marker), { status: 400 }); } } };
+  await runStage1VideoUnderstanding(ai as never, { videoTitle: 'Fixture' });
+  assert.ok(warn.mock.calls.length > 0);
+  assert.ok(!JSON.stringify(warn.mock.calls.map(call => call.arguments)).includes(marker));
+});
+
+test('Production gate blocks every paid route before auth or Gemini and leaves health available', async (t) => {
+  const routes = await Promise.all(['analyze-thumbnail', 'generate-thumbnail-concept', 'generate-thumbnail']
+    .map(name => import('../api/' + name + '.js')));
+  const { default: health } = await import('../api/health.js');
+  const names = ['NODE_ENV', 'VERCEL', 'VERCEL_ENV', 'PRODUCTION_AI_ENABLED'] as const;
+  const old = names.map(name => process.env[name]);
+  t.after(() => names.forEach((name, i) => { if (old[i] === undefined) delete process.env[name]; else process.env[name] = old[i]; }));
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('A closed gate must make no upstream call'));
+  for (const vercel of [true, false]) {
+    process.env.NODE_ENV = 'production';
+    if (vercel) { process.env.VERCEL = '1'; process.env.VERCEL_ENV = 'production'; }
+    else { delete process.env.VERCEL; delete process.env.VERCEL_ENV; }
+    for (const value of [undefined, '', 'false', 'TRUE', '1', ' true ']) {
+      if (value === undefined) delete process.env.PRODUCTION_AI_ENABLED;
+      else process.env.PRODUCTION_AI_ENABLED = value;
+      for (const route of routes) {
+        const res = createResponse();
+        await route.default({ method: 'POST', headers: { authorization: 'Bearer fixture' }, body: {} }, res);
+        assert.equal(res.statusCode, 503);
+        assert.deepEqual(res.body, { success: false,
+          error: 'AI analysis and concept generation are temporarily unavailable. Please try again later.' });
+      }
+    }
+    const res = createResponse();
+    await health({ method: 'GET', headers: {} } as never, res as never);
+    assert.equal(res.statusCode, 200);
+  }
+  assert.equal(fetch.mock.calls.length, 0);
+  // Preview still reaches ordinary input validation and beta authorization.
+  process.env.VERCEL = '1';
+  process.env.VERCEL_ENV = 'preview';
+  for (const [i, route] of routes.entries()) {
+    const res = createResponse();
+    await route.default({ method: 'POST', headers: {}, body: {} }, res);
+    assert.equal(res.statusCode, i === 0 ? 400 : 403);
+  }
+});
