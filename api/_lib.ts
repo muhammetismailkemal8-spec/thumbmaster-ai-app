@@ -923,18 +923,12 @@ function rejectDisabledProductionAi(res: any) {
 }
 
 function distributedQuotaRequired(): boolean {
-  return isProductionRuntime() ||
+  return isProductionRuntime() || process.env.VERCEL_ENV === 'preview' ||
     (process.env.VERCEL === '1' && process.env.VERCEL_ENV !== 'development');
 }
 
-function isQaBranchPreview(): boolean {
-  return process.env.VERCEL === '1' &&
-    process.env.VERCEL_ENV === 'preview' &&
-    process.env.VERCEL_GIT_COMMIT_REF === 'feature/thumbnail-qa-revision';
-}
-
-async function reserveDailyQuota(key: string, limit: number, localPreview = false): Promise<QuotaReservation> {
-  if (!localPreview && distributedQuotaRequired()) {
+async function reserveDailyQuota(key: string, limit: number): Promise<QuotaReservation> {
+  if (distributedQuotaRequired()) {
     if (key.startsWith('ip:unknown-ip:')) return { state: 'unavailable', reason: 'ip_unavailable' };
     return reserveUpstashQuota(key, limit);
   }
@@ -949,8 +943,8 @@ class FallbackQuotaError extends Error {
   }
 }
 
-function fallbackReservation(key: string, limit: number, localPreview = false) {
-  if (localPreview || !distributedQuotaRequired()) return undefined;
+function fallbackReservation(key: string, limit: number) {
+  if (!distributedQuotaRequired()) return undefined;
   return async () => {
     const result = await reserveUpstashQuota(key, limit, 'fallback');
     if (result.state !== 'reserved') throw new FallbackQuotaError(result, limit);
@@ -1273,15 +1267,9 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       });
     }
 
-    const localPreview = isQaBranchPreview();
-    if (localPreview) {
-      // All callers share one small allowance per warm Preview function instance.
-      key = 'preview:analyze-thumbnail';
-      allowedLimit = 5;
-    }
     // Validate local configuration before consuming quota. The SDK sends nothing until generation.
     const ai = getGenAIClient();
-    const record = await reserveDailyQuota(key, allowedLimit, localPreview);
+    const record = await reserveDailyQuota(key, allowedLimit);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
 
     const systemInstruction = `You are a professional YouTube visual design director and thumbnail diagnostic analyst.
@@ -1523,7 +1511,7 @@ Category / Niche: "${category || 'General'}"`;
     parts.push({ text: userPrompt });
 
     const analysisOptions: GenAIFallbackOptions = {
-      reserveFallback: fallbackReservation(key, allowedLimit, localPreview),
+      reserveFallback: fallbackReservation(key, allowedLimit),
         systemInstruction,
         contents: { parts },
         responseMimeType: 'application/json',

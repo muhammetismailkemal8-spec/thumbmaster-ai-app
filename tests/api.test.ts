@@ -2068,6 +2068,7 @@ test('only one concurrent development request reserves the last quota unit', asy
 function configureMockRedis(t: TestContext) {
   t.mock.method(console, 'warn', () => {});
   const values = {
+    VERCEL_GIT_COMMIT_REF: 'feature/thumbnail-qa-revision',
     VERCEL: '1', VERCEL_ENV: 'preview', NODE_ENV: 'production', PRODUCTION_AI_ENABLED: 'true', AI_PROJECT_DAILY_MODEL_ATTEMPTS: '100',
     THUMBMASTER_QUOTA_REDIS_REST_URL: 'https://redis-fixture.invalid',
     THUMBMASTER_QUOTA_REDIS_REST_TOKEN: 'preview-mock-only',
@@ -2266,40 +2267,65 @@ test('missing Gemini configuration stops analysis without reserving Redis quota'
   assert.equal(fetch.mock.calls.length, 0);
 });
 
-test('QA branch Preview reaches Gemini without Redis and shares five reservations across callers per instance', async (t) => {
+test('QA Preview analysis and both concept aliases share the last project attempt and fail closed', async t => {
   configureMockRedis(t);
-  const branch = process.env.VERCEL_GIT_COMMIT_REF;
-  process.env.VERCEL_GIT_COMMIT_REF = 'feature/thumbnail-qa-revision';
-  t.after(() => {
-    if (branch === undefined) delete process.env.VERCEL_GIT_COMMIT_REF;
-    else process.env.VERCEL_GIT_COMMIT_REF = branch;
+  for (const [name, value] of Object.entries({
+    SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: 'mock-only',
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+  }
+  const routes = await Promise.all(['analyze-thumbnail', 'generate-thumbnail-concept', 'generate-thumbnail']
+    .map(name => import('../api/' + name + '.js')));
+  const attempts = new Map<string, number>();
+  let offline = false;
+  let modelCalls = 0;
+  let redisCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const host = new URL(String(url)).hostname;
+    if (host === 'supabase-fixture.invalid') {
+      return Response.json({ id: 'invited', app_metadata: { thumbnail_concept_beta: true } });
+    }
+    if (host === 'redis-fixture.invalid') {
+      redisCalls++;
+      if (offline) throw new Error('fixture outage');
+      const [, , , , project, , budget] = JSON.parse(String(options?.body));
+      const used = attempts.get(project) ?? 0;
+      if (used < Number(budget)) attempts.set(project, used + 1);
+      return Response.json({ result: [used >= Number(budget) ? -2 : 1, 20002 * 86400] });
+    }
+    modelCalls++;
+    assert.equal(host, 'generativelanguage.googleapis.com');
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      structuredExtraction: { visibleObjects: ['chair'] }, conceptTitle: 'Synthetic concept',
+    }) }] } }] });
   });
-  delete process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN;
-  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
-  const fetch = t.mock.method(globalThis, 'fetch', async (url) => {
-    assert.equal(new URL(String(url)).hostname, 'generativelanguage.googleapis.com');
-    return Response.json({ candidates: [{ content: { parts: [{ text: '{"structuredExtraction":{"visibleObjects":["a chair"]}}' }] } }] });
-  });
-  const submit = async (i: number) => {
-    const res = createResponse();
-    await handleAnalyzeThumbnailRequest({
-      method: 'POST', ip: '192.0.2.' + i,
+  async function submit(index: number) {
+    const response = createResponse();
+    await routes[index].default({ method: 'POST', ip: '192.0.2.8',
+      headers: index ? { authorization: 'Bearer fixture' } : {},
       body: { videoTitle: 'Example', videoTopic: 'Example', imageBase64: 'data:image/png;base64,' + fixturePng },
-    }, res);
-    return res;
-  };
-  const results = await Promise.all([1, 2, 3, 4, 5, 6].map(submit));
-  assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 200, 200, 200, 200, 429]);
-  const success = results.find(r => r.statusCode === 200)!;
-  assert.equal((success.body as any).quota.limit, 5);
-  assert.ok(Array.isArray((success.body as any).data.qaFindings));
-  process.env.VERCEL_GIT_COMMIT_REF = 'some-other-branch';
-  assert.equal((await submit(7)).statusCode, 503);
-  process.env.VERCEL_GIT_COMMIT_REF = 'feature/thumbnail-qa-revision';
-  process.env.VERCEL_ENV = 'production';
-  delete process.env.UPSTASH_REDIS_KV_REST_API_TOKEN;
-  assert.equal((await submit(8)).statusCode, 503);
-  assert.equal(fetch.mock.calls.length, 5);
+    }, response);
+    return response.statusCode;
+  }
+  delete process.env.AI_PROJECT_DAILY_MODEL_ATTEMPTS;
+  for (const i of [0, 1, 2]) assert.equal(await submit(i), 503);
+  assert.equal(redisCalls, 0);
+  process.env.AI_PROJECT_DAILY_MODEL_ATTEMPTS = '1';
+  offline = true;
+  for (const i of [0, 1, 2]) assert.equal(await submit(i), 503);
+  assert.equal(redisCalls, 3);
+  assert.equal(modelCalls, 0);
+  offline = false;
+  for (const order of [[0, 1, 2], [1, 0, 2], [2, 0, 1]]) {
+    attempts.clear();
+    assert.equal(await submit(order[0]), 200);
+    assert.equal(await submit(order[1]), 429);
+    assert.equal(await submit(order[2]), 429);
+    assert.equal(attempts.size, 1);
+  }
+  assert.equal(modelCalls, 3);
 });
 
 test('QA and the revision checklist apply the same quantity and unit comparison', async (t) => {
