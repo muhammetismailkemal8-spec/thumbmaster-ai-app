@@ -922,12 +922,26 @@ function rejectDisabledProductionAi(res: any) {
   });
 }
 
+// Protected QA branch only. Isolated instances do not share this counter.
+const QA_ATTEMPTS = 5;
+function isProtectedQaPreview() {
+  return process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'preview' &&
+    process.env.VERCEL_GIT_COMMIT_REF === 'feature/thumbnail-qa-revision';
+}
+
+function reserveQaAttempt(): QuotaReservation {
+  const resetTime = getNextMidnightUtc();
+  const record = rateLimitStore.reserve('qa:model-attempts', QA_ATTEMPTS, resetTime);
+  return record ? { state: 'reserved', get count() { return record.count; }, resetTime } : { state: 'exhausted', resetTime };
+}
+
 function distributedQuotaRequired(): boolean {
   return isProductionRuntime() || process.env.VERCEL_ENV === 'preview' ||
     (process.env.VERCEL === '1' && process.env.VERCEL_ENV !== 'development');
 }
 
 async function reserveDailyQuota(key: string, limit: number): Promise<QuotaReservation> {
+  if (isProtectedQaPreview()) return reserveQaAttempt();
   if (distributedQuotaRequired()) {
     if (key.startsWith('ip:unknown-ip:')) return { state: 'unavailable', reason: 'ip_unavailable' };
     return reserveUpstashQuota(key, limit);
@@ -946,7 +960,9 @@ class FallbackQuotaError extends Error {
 function fallbackReservation(key: string, limit: number) {
   if (!distributedQuotaRequired()) return undefined;
   return async () => {
-    const result = await reserveUpstashQuota(key, limit, 'fallback');
+    const result = isProtectedQaPreview()
+      ? reserveQaAttempt()
+      : await reserveUpstashQuota(key, limit, 'fallback');
     if (result.state !== 'reserved') throw new FallbackQuotaError(result, limit);
   };
 }
@@ -1269,6 +1285,7 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
 
     // Validate local configuration before consuming quota. The SDK sends nothing until generation.
     const ai = getGenAIClient();
+    if (isProtectedQaPreview()) allowedLimit = QA_ATTEMPTS;
     const record = await reserveDailyQuota(key, allowedLimit);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
 
@@ -2453,6 +2470,7 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
 
     // Validate local configuration before consuming quota. The SDK sends nothing until generation.
     const ai = getGenAIClient();
+    if (isProtectedQaPreview()) allowedLimit = QA_ATTEMPTS;
     const record = await reserveDailyQuota(key, allowedLimit);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
 

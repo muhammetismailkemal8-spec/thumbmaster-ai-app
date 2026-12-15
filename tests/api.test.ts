@@ -2068,7 +2068,7 @@ test('only one concurrent development request reserves the last quota unit', asy
 function configureMockRedis(t: TestContext) {
   t.mock.method(console, 'warn', () => {});
   const values = {
-    VERCEL_GIT_COMMIT_REF: 'feature/thumbnail-qa-revision',
+    VERCEL_GIT_COMMIT_REF: 'other-preview',
     VERCEL: '1', VERCEL_ENV: 'preview', NODE_ENV: 'production', PRODUCTION_AI_ENABLED: 'true', AI_PROJECT_DAILY_MODEL_ATTEMPTS: '100',
     THUMBMASTER_QUOTA_REDIS_REST_URL: 'https://redis-fixture.invalid',
     THUMBMASTER_QUOTA_REDIS_REST_TOKEN: 'preview-mock-only',
@@ -2267,7 +2267,7 @@ test('missing Gemini configuration stops analysis without reserving Redis quota'
   assert.equal(fetch.mock.calls.length, 0);
 });
 
-test('QA Preview analysis and both concept aliases share the last project attempt and fail closed', async t => {
+test('Redis-backed Preview analysis and both concept aliases share the last project attempt and fail closed', async t => {
   configureMockRedis(t);
   for (const [name, value] of Object.entries({
     SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: 'mock-only',
@@ -2762,4 +2762,56 @@ test('QA input labels target distinct form fields even without placeholder text'
   const labels = new Set([...markup.matchAll(/<label for="([^"]+)"/g)].map(match => match[1]));
   assert.equal(labels.size, controls.length);
   for (const [control] of controls) assert.ok(labels.delete(control.match(/id="([^"]+)"/)?.[1] ?? ''));
+});
+
+test('protected QA branch works without Redis, counts retries and never applies the exception in Production', async t => {
+  configureMockRedis(t);
+  process.env.VERCEL_GIT_COMMIT_REF = 'feature/thumbnail-qa-revision';
+  delete process.env.AI_PROJECT_DAILY_MODEL_ATTEMPTS;
+  delete process.env.THUMBMASTER_QUOTA_REDIS_REST_TOKEN;
+  for (const [name, value] of Object.entries({
+    SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: 'mock-only',
+  })) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+  const routes = await Promise.all(['analyze-thumbnail', 'generate-thumbnail-concept', 'generate-thumbnail']
+    .map(name => import('../api/' + name + '.js')));
+  let calls = 0;
+  let redis = 0;
+  let invited = false;
+  t.mock.method(globalThis, 'fetch', async url => {
+    const host = new URL(String(url)).hostname;
+    if (host === 'supabase-fixture.invalid') return Response.json({
+      id: 'tester', app_metadata: { thumbnail_concept_beta: invited },
+    });
+    if (host !== 'generativelanguage.googleapis.com') { redis++; throw new Error('Unexpected upstream'); }
+    calls++;
+    if (calls === 1 || calls === 5) return Response.json({ error: { code: 503 } }, { status: 503 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      structuredExtraction: { visibleObjects: ['chair'] }, conceptTitle: 'Sample',
+    }) }] } }] });
+  });
+  async function submit(index: number) {
+    const res = createResponse();
+    await routes[index].default({ method: 'POST', ip: '192.0.2.11',
+      headers: index ? { authorization: 'Bearer fixture' } : {},
+      body: { videoTitle: 'Sample', videoTopic: 'Test' } }, res);
+    return res;
+  }
+  for (const i of [1, 2]) assert.equal((await submit(i)).statusCode, 403);
+  assert.equal(calls, 0);
+  invited = true;
+  const first = await submit(0);
+  assert.equal(first.statusCode, 200);
+  assert.equal((first.body as any).quota.remaining, 3);
+  assert.ok(Array.isArray((first.body as any).data.qaFindings));
+  for (const i of [1, 2]) assert.equal((await submit(i)).statusCode, 200);
+  assert.equal((await submit(0)).statusCode, 429);
+  assert.equal((await submit(1)).statusCode, 429);
+  process.env.VERCEL_ENV = 'production';
+  for (const i of [0, 1, 2]) assert.equal((await submit(i)).statusCode, 503);
+  assert.equal(calls, 5);
+  assert.equal(redis, 0);
 });
