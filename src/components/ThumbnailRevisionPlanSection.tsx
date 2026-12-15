@@ -59,7 +59,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult }> = 
         <p className="text-sm text-slate-300">{t.qaRevisionEmpty}</p>
       ) : (
         <>
-          <p className="text-sm text-slate-400">{t.qaRevisionCompleted(completedCount, items.length)}</p>
+          <p role="status" className="text-sm text-slate-400">{t.qaRevisionCompleted(completedCount, items.length)}</p>
           <ul className="space-y-2">
             {items.map(({ findingId, severity, thumbnailValue, titleValue }) => (
               <li key={findingId} data-finding-id={findingId} className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3">

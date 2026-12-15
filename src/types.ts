@@ -429,6 +429,8 @@ export interface ConceptResult {
 }
 
 export interface SavedAudit {
+  /** Account owning a new concept; absent for existing local-device history. */
+  ownerUserId?: string;
   id: string;
   timestamp: number;
   videoTitle: string;

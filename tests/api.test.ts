@@ -1934,6 +1934,9 @@ test('deployed runtime rejects paid analysis before invoking Gemini when shared 
   const originalKey = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = 'mock-only';
   t.after(() => { if (originalKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = originalKey; });
+  const priorGate = process.env.PRODUCTION_AI_ENABLED;
+  process.env.PRODUCTION_AI_ENABLED = 'true';
+  t.after(() => { if (priorGate === undefined) delete process.env.PRODUCTION_AI_ENABLED; else process.env.PRODUCTION_AI_ENABLED = priorGate; });
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   t.after(() => { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous; });
@@ -2065,7 +2068,7 @@ test('only one concurrent development request reserves the last quota unit', asy
 function configureMockRedis(t: TestContext) {
   t.mock.method(console, 'warn', () => {});
   const values = {
-    VERCEL: '1', VERCEL_ENV: 'preview', NODE_ENV: 'production', AI_PROJECT_DAILY_MODEL_ATTEMPTS: '100',
+    VERCEL: '1', VERCEL_ENV: 'preview', NODE_ENV: 'production', PRODUCTION_AI_ENABLED: 'true', AI_PROJECT_DAILY_MODEL_ATTEMPTS: '100',
     THUMBMASTER_QUOTA_REDIS_REST_URL: 'https://redis-fixture.invalid',
     THUMBMASTER_QUOTA_REDIS_REST_TOKEN: 'preview-mock-only',
     UPSTASH_REDIS_KV_REST_API_URL: 'https://legacy-fixture.invalid',
@@ -2170,7 +2173,7 @@ test('Preview quota logs only fixed failure codes and an eligible Vercel request
     }, response);
     assert.equal(response.statusCode, 503);
     assert.deepEqual(response.body, {
-      success: false, error: 'AI requests are temporarily unavailable. Please try again later.',
+      success: false, code: 'budget_unavailable', error: 'AI requests are temporarily unavailable. Please try again later.',
     });
   };
   for (const [mode, reason, upstreamStatus] of [
@@ -2259,6 +2262,7 @@ test('missing Gemini configuration stops analysis without reserving Redis quota'
   }, res);
   assert.equal(res.statusCode, 500);
   assert.match(JSON.stringify(res.body), /Server Configuration Error/);
+  assert.doesNotMatch(JSON.stringify(res.body), /GEMINI_API_KEY/);
   assert.equal(fetch.mock.calls.length, 0);
 });
 
@@ -2388,4 +2392,348 @@ test('the beta concept alias shares the project attempt budget for its fallback'
   await handler(req as Parameters<typeof handler>[0], res as unknown as Parameters<typeof handler>[1]);
   assert.equal(res.statusCode, 429);
   assert.deepEqual(events, ['first', 'model', 'fallback']);
+});
+
+test('QA concept routes reject malformed bearer syntax and safely classify auth outages', async (t) => {
+  for (const [name, value] of Object.entries({
+    SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: 'mock-only',
+  })) {
+    const old = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+  const routes = await Promise.all(['generate-thumbnail', 'generate-thumbnail-concept'].map(name => import('../api/' + name + '.js')));
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
+    assert.ok(String(url).includes('supabase-fixture.invalid'));
+    return Response.json({ message: 'PRIVATE_AUTH_FIXTURE' }, { status: 503 });
+  });
+  for (const route of routes) {
+    const malformed = createResponse();
+    await route.default({ method: 'POST', headers: { authorization: 'Bearer token extra' } }, malformed);
+    assert.equal(malformed.statusCode, 403);
+  }
+  assert.equal(fetch.mock.calls.length, 0);
+  for (const route of routes) {
+    const unavailable = createResponse();
+    await route.default({ method: 'POST', headers: { authorization: 'Bearer fixture' } }, unavailable);
+    assert.equal(unavailable.statusCode, 503);
+    assert.deepEqual(unavailable.body, { success: false, code: 'auth_unavailable', error: 'Authentication service unavailable.' });
+  }
+});
+
+test('analysis exposes the heuristic score, feed and visual categories before QA while keeping legacy details folded', async () => {
+  const markup = await renderAnalysisReport({
+    videoTitle: 'Synthetic cover', videoTopic: 'A synthetic description', overallCtrScore: 82,
+    uploadedImage: '/synthetic.png', qaFindings: [],
+  });
+  const score = markup.indexOf('AI thumbnail assessment');
+  const feed = markup.indexOf('Preview your thumbnail in a YouTube-style feed');
+  const visual = markup.indexOf('Interactive Visual Analysis');
+  const qa = markup.indexOf('id="qa-findings-title"');
+  assert.ok(score > 0 && feed > score && visual > feed && qa > visual);
+  assert.match(markup, /Actual click-through rate has not been measured/);
+  assert.match(markup, /positions are not measured eye tracking/);
+  assert.match(markup, /aria-label="Desktop view"/);
+  assert.match(markup, /aria-pressed="true"/);
+  assert.match(markup, /Clear Markers/);
+  assert.doesNotMatch(markup, /Subconscious Rapid Parse|Glance Speed/);
+  assert.doesNotMatch(markup.slice(0, qa), /<details/);
+});
+
+test('saved analyses without an image retain QA and show the visual empty state', async () => {
+  const markup = await renderAnalysisReport({ videoTitle: 'Older report', qaFindings: [] });
+  assert.match(markup, /saved image is unavailable/);
+  assert.match(markup, /No verified QA findings/);
+  assert.doesNotMatch(markup, /Interactive analyzed thumbnail/);
+});
+
+test('both concept handlers authenticate, validate and reserve before any model call', async (t) => {
+  configureMockRedis(t);
+  process.env.VERCEL_ENV = 'production';
+  const logs: unknown[] = [];
+  t.mock.method(console, 'error', (...args) => logs.push(args));
+  t.mock.method(console, 'warn', (...args) => logs.push(args));
+  for (const [key, value] of Object.entries({ SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: 'mock-only' })) {
+    const old = process.env[key]; process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  const routes = await Promise.all(['generate-thumbnail', 'generate-thumbnail-concept'].map(name => import('../api/' + name + '.js')));
+  let scenario = ''; let events: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).includes('supabase-fixture.invalid')) {
+      events.push('auth');
+      if (scenario === 'expired') return Response.json({ message: 'PRIVATE_AUTH_MARKER' }, { status: 401 });
+      if (scenario === 'auth-down') return Response.json({ message: 'PRIVATE_AUTH_MARKER' }, { status: 503 });
+      return Response.json({ id: 'concept-fixture', app_metadata: { thumbnail_concept_beta: !['uninvited', 'forged'].includes(scenario) },
+        user_metadata: { thumbnail_concept_beta: true, tier: 'pro' } });
+    }
+    if (String(url).includes('legacy-fixture.invalid')) {
+      events.push(JSON.parse(String(options?.body)).at(-1) === 'fallback' ? 'fallback' : 'reserve');
+      const cmd = JSON.parse(String(options?.body));
+      // user_metadata.tier=pro and the request's tier claim must not select the pro limit.
+      assert.equal(Number(cmd[5]), 50);
+      if (scenario === 'redis-down') throw new Error('PRIVATE_STORE_MARKER');
+      return Response.json({ result: [scenario === 'budget-full' ? -2 : scenario === 'identity-full' ? -1 : 1, 20002 * 86400] });
+    }
+    events.push('model');
+    if (scenario === 'provider') return Response.json({ error: { code: 503, message: 'PRIVATE_PROVIDER' } }, { status: 503 });
+    if (scenario === 'malformed-json') return Response.json({ candidates: [{ content: { parts: [{ text: 'PRIVATE_MODEL' }] } }] });
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"conceptTitle":"Synthetic concept"}' }] } }] });
+  });
+  for (const route of routes) {
+    for (const [mode, status, expected] of [
+      ['none', 403, []], ['malformed', 403, []], ['expired', 401, ['auth']],
+      ['uninvited', 403, ['auth']], ['forged', 403, ['auth']], ['auth-down', 503, ['auth']],
+      ['bad-input', 400, ['auth']], ['budget-full', 429, ['auth', 'reserve']],
+      ['identity-full', 429, ['auth', 'reserve']],
+      ['malformed-json', 502, ['auth', 'reserve', 'model']],
+      ['provider', 500, ['auth', 'reserve', 'model', 'fallback', 'model']],
+      ['redis-down', 503, ['auth', 'reserve']], ['invited', 200, ['auth', 'reserve', 'model']],
+    ] as const) {
+      scenario = mode; events = [];
+      const res = createResponse();
+      await route.default({ method: 'POST', headers: {
+        authorization: mode === 'none' ? undefined : mode === 'malformed' ? 'Bearer token extra' : 'Bearer fixture',
+        'x-user-tier': 'pro',
+      }, body: { videoTitle: mode === 'bad-input' ? '' : 'Fixture', videoTopic: 'PRIVATE_INPUT', tier: 'pro', thumbnail_concept_beta: true } }, res);
+      assert.equal(res.statusCode, status, mode);
+      assert.deepEqual(events, expected, mode);
+      assert.doesNotMatch(JSON.stringify([res.body, logs]), /PRIVATE_/);
+    }
+  }
+});
+
+test('public auth bootstrap never publishes a service-role key or unrelated environment data', async () => {
+  const { publicAuthConfig } = await import('../api/auth-config.js');
+  const jwt = (role: string) => ['header', Buffer.from(JSON.stringify({ role })).toString('base64url'), 'signature'].join('.');
+  const config = publicAuthConfig({ SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: jwt('anon'), GEMINI_API_KEY: 'not-public' });
+  assert.deepEqual(Object.keys(config!).sort(), ['publishableKey', 'url']);
+  assert.equal(publicAuthConfig({ SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: jwt('service_role') }), null);
+  assert.equal(publicAuthConfig({ SUPABASE_URL: 'https://supabase-fixture.invalid', SUPABASE_ANON_KEY: 'sb_secret_not-public' }), null);
+  assert.equal(publicAuthConfig({}), null);
+});
+
+function mockConceptAuth() {
+  let session: any = { user: { id: 'account-a' }, access_token: 'synthetic-session-only', expires_at: Date.now() / 1000 + 3600 };
+  let callback: any;
+  let refreshFailure = false;
+  let refreshes = 0;
+  const auth = {
+    onAuthStateChange(fn: any) { callback = fn; return { data: { subscription: { unsubscribe() {} } } }; },
+    async getSession() { return { data: { session }, error: null }; },
+    async refreshSession() {
+      refreshes++;
+      return refreshFailure ? { data: { session: null }, error: new Error('PRIVATE_REFRESH') } :
+        { data: { session: { ...session, access_token: 'synthetic-refreshed', expires_at: Date.now() / 1000 + 3600 } }, error: null };
+    },
+    async signOut() { session = null; callback('SIGNED_OUT', null); return { error: null }; },
+  };
+  return { auth: auth as unknown as import('@supabase/supabase-js').SupabaseClient['auth'],
+    setSession(value: any) { session = value; callback?.('SIGNED_IN', value); },
+    expire(fail = false) { session.expires_at = 0; refreshFailure = fail; },
+    get refreshes() { return refreshes; },
+  };
+}
+
+test('concept client sends the SDK token only to its endpoint and blocks same-tick double requests', async () => {
+  const { createConceptClient } = await import('../src/auth/concept-client.js');
+  const fixture = mockConceptAuth(); let calls = 0; let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const client = createConceptClient(fixture.auth, () => {}, async (url, options) => {
+    calls++;
+    assert.equal(url, '/api/generate-thumbnail-concept');
+    assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer synthetic-session-only');
+    assert.doesNotMatch(String(options?.body), /synthetic-session-only/);
+    await wait;
+    return Response.json({ success: true, data: { conceptTitle: 'Fixture' } });
+  });
+  await client.ready;
+  assert.equal(calls, 0); // initialization and opening a report cannot generate
+  const first = client.generate({ videoTitle: 'Fixture' });
+  const duplicate = client.generate({ videoTitle: 'Fixture' });
+  assert.equal(await duplicate, null);
+  release();
+  const result = await first;
+  assert.equal(calls, 1);
+  assert.equal(result?.ownerUserId, 'account-a');
+  assert.doesNotMatch(JSON.stringify(result), /synthetic-session-only/);
+  client.dispose();
+});
+
+test('concept client requires a session, refreshes with the SDK and rejects refresh failure without a paid request', async () => {
+  const { createConceptClient } = await import('../src/auth/concept-client.js');
+  for (const mode of ['absent', 'refresh', 'failed'] as const) {
+    const fixture = mockConceptAuth(); let calls = 0;
+    if (mode === 'absent') fixture.setSession(null); else fixture.expire(mode === 'failed');
+    const client = createConceptClient(fixture.auth, () => {}, async (_url, options) => {
+      calls++;
+      assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer synthetic-refreshed');
+      return Response.json({ success: true, data: { conceptTitle: 'Fixture' } });
+    });
+    await client.ready;
+    if (mode === 'refresh') assert.ok(await client.generate({}));
+    else await assert.rejects(client.generate({}), { code: mode === 'absent' ? 'sign_in_required' : 'session_expired' });
+    assert.equal(calls, mode === 'refresh' ? 1 : 0);
+    assert.equal(fixture.refreshes, mode === 'absent' ? 0 : 1);
+    client.dispose();
+  }
+});
+
+test('concept client separates safe error states and never exposes upstream text', async () => {
+  const { createConceptClient } = await import('../src/auth/concept-client.js');
+  for (const [status, error, code] of [
+    [401, 'PRIVATE_MODEL', 'session_expired'], [403, 'PRIVATE_MODEL', 'beta_required'],
+    [503, 'Authentication service unavailable.', 'auth_unavailable'], [503, 'PRIVATE_MODEL', 'ai_disabled'],
+    [503, 'PRIVATE_MODEL', 'budget_unavailable'], [429, 'PRIVATE_MODEL', 'quota_exceeded'],
+    [502, 'PRIVATE_MODEL', 'model_error'], [400, 'PRIVATE_MODEL', 'invalid_input'],
+  ] as const) {
+    const fixture = mockConceptAuth();
+    const client = createConceptClient(fixture.auth, () => {}, async () => Response.json({ error, code: code === 'ai_disabled' ? code : undefined }, { status }));
+    await client.ready;
+    await assert.rejects(client.generate({}), (failure: any) => failure.code === code && !failure.message.includes('PRIVATE_'));
+    client.dispose();
+  }
+});
+
+test('sign-out and account changes discard pending concepts and isolate new history without deleting legacy records', async () => {
+  const { createConceptClient, visibleAudits } = await import('../src/auth/concept-client.js');
+  for (const change of ['signout', 'switch'] as const) {
+    const fixture = mockConceptAuth(); let release!: () => void;
+    let requested!: () => void;
+    const started = new Promise<void>(resolve => { requested = resolve; });
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const identities: (string | null)[] = [];
+    const client = createConceptClient(fixture.auth, id => identities.push(id), async () => {
+      requested(); await wait;
+      return Response.json({ success: true, data: { conceptTitle: 'Previous account result' } });
+    });
+    await client.ready;
+    const result = client.generate({}); await started;
+    if (change === 'signout') await client.signOut();
+    else fixture.setSession({ user: { id: 'account-b' }, access_token: 'synthetic-other', expires_at: Date.now() / 1000 + 3600 });
+    release();
+    assert.equal(await result, null);
+    assert.equal(identities.at(-1), change === 'signout' ? null : 'account-b');
+    client.dispose();
+  }
+  const audits = [{ id: 'legacy' }, { id: 'private', ownerUserId: 'account-a' }] as import('../src/types.js').SavedAudit[];
+  assert.deepEqual(visibleAudits(audits, null).map(a => a.id), ['legacy']);
+  assert.deepEqual(visibleAudits(audits, 'account-b').map(a => a.id), ['legacy']);
+  assert.equal(visibleAudits(audits, 'account-a').length, 2);
+  assert.equal(audits.length, 2);
+});
+
+test('Production gate blocks every paid route before auth or Gemini and leaves health available', async (t) => {
+  const routes = await Promise.all(['analyze-thumbnail', 'generate-thumbnail-concept', 'generate-thumbnail']
+    .map(name => import('../api/' + name + '.js')));
+  const { default: health } = await import('../api/health.js');
+  const names = ['NODE_ENV', 'VERCEL', 'VERCEL_ENV', 'PRODUCTION_AI_ENABLED'] as const;
+  const old = names.map(name => process.env[name]);
+  t.after(() => names.forEach((name, i) => { if (old[i] === undefined) delete process.env[name]; else process.env[name] = old[i]; }));
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('A closed gate must make no upstream call'));
+  for (const vercel of [true, false]) {
+    process.env.NODE_ENV = 'production';
+    if (vercel) { process.env.VERCEL = '1'; process.env.VERCEL_ENV = 'production'; }
+    else { delete process.env.VERCEL; delete process.env.VERCEL_ENV; }
+    for (const value of [undefined, '', 'false', 'TRUE', '1', ' true ']) {
+      if (value === undefined) delete process.env.PRODUCTION_AI_ENABLED;
+      else process.env.PRODUCTION_AI_ENABLED = value;
+      for (const route of routes) {
+        const res = createResponse();
+        await route.default({ method: 'POST', headers: { authorization: 'Bearer fixture' }, body: {} }, res);
+        assert.equal(res.statusCode, 503);
+        assert.deepEqual(res.body, { success: false, code: 'ai_disabled',
+          error: 'AI analysis and concept generation are temporarily unavailable. Please try again later.' });
+      }
+    }
+    const res = createResponse();
+    await health({ method: 'GET', headers: {} } as never, res as never);
+    assert.equal(res.statusCode, 200);
+  }
+  assert.equal(fetch.mock.calls.length, 0);
+  // Preview still reaches ordinary input validation and beta authorization.
+  process.env.VERCEL = '1';
+  process.env.VERCEL_ENV = 'preview';
+  for (const [i, route] of routes.entries()) {
+    const res = createResponse();
+    await route.default({ method: 'POST', headers: {}, body: {} }, res);
+    assert.equal(res.statusCode, i === 0 ? 400 : 403);
+  }
+});
+
+test('open Production gate always uses shared reservations for anonymous QA, even with only VERCEL_ENV', async t => {
+  configureMockRedis(t);
+  delete process.env.VERCEL;
+  delete process.env.NODE_ENV;
+  process.env.VERCEL_ENV = 'production';
+  const { default: analyze } = await import('../api/analyze-thumbnail.js');
+  const events: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).includes('legacy-fixture.invalid')) {
+      events.push(JSON.parse(String(options?.body)).at(-1));
+      return Response.json({ result: [1, 20002 * 86400] });
+    }
+    events.push('model');
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      structuredExtraction: { visibleObjects: ['chair'] },
+    }) }] } }] });
+  });
+  const res = createResponse();
+  await analyze({ method: 'POST', ip: '192.0.2.21', headers: {},
+    body: { videoTitle: 'Synthetic', videoTopic: 'Synthetic' } } as never, res as never);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(events, ['first', 'model']);
+  assert.ok(Array.isArray((res.body as any).data.qaFindings));
+});
+
+test('an account switch releases the previous request lock without allowing stale results', async () => {
+  const { createConceptClient } = await import('../src/auth/concept-client.js');
+  const fixture = mockConceptAuth();
+  let release!: () => void;
+  let started!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const sent = new Promise<void>(resolve => { started = resolve; });
+  let calls = 0;
+  const client = createConceptClient(fixture.auth, () => {}, async () => {
+    if (++calls === 1) { started(); await wait; }
+    return Response.json({ success: true, data: { conceptTitle: 'Synthetic' } });
+  });
+  await client.ready;
+  const previous = client.generate({});
+  await sent;
+  fixture.setSession({ user: { id: 'account-b' }, access_token: 'fixture', expires_at: Date.now() / 1000 + 3600 });
+  const current = await client.generate({});
+  release();
+  assert.equal(await previous, null);
+  assert.equal(current?.ownerUserId, 'account-b');
+  client.dispose();
+});
+
+test('a malformed or duplicate saved record cannot displace valid legacy reports or share their progress', async () => {
+  const { readAudits, HistoryView } = await import('../src/components/HistoryView.js');
+  const { createElement } = await import('react');
+  const report = { id: 'one', videoTitle: 'Old analysis', analysis: {} };
+  const { audits, skipped } = readAudits(JSON.stringify([
+    null, report, { ...report, id: 'bad', videoTopic: { invalid: true } },
+    { ...report, videoTitle: 'Duplicate' }, { ...report, id: 'empty', analysis: [] },
+    { id: 'two', videoTitle: 'Old concept', concept: { conceptTitle: 'Saved' } },
+  ]));
+  assert.equal(skipped, true);
+  const markup = await renderWithLanguage(createElement(HistoryView, {
+    audits, onSelectAudit() {}, onRemoveAudit() {}, onClearHistory() {},
+  }));
+  assert.match(markup, /Old analysis[\s\S]*Open Report[\s\S]*Old concept[\s\S]*Open Saved Concept/);
+  assert.doesNotMatch(markup, /Duplicate|Invalid Date/);
+  assert.deepEqual(readAudits('{'), { audits: [], skipped: true });
+});
+
+test('QA input labels target distinct form fields even without placeholder text', async () => {
+  const { createElement } = await import('react');
+  const { ThumbnailForm } = await import('../src/components/ThumbnailForm.js');
+  const markup = await renderWithLanguage(createElement(ThumbnailForm, { onSubmit() {}, isLoading: false }));
+  const controls = [...markup.matchAll(/<(?:input|textarea|select)\b[^>]*>/g)];
+  assert.equal(controls.length, 6);
+  const labels = new Set([...markup.matchAll(/<label for="([^"]+)"/g)].map(match => match[1]));
+  assert.equal(labels.size, controls.length);
+  for (const [control] of controls) assert.ok(labels.delete(control.match(/id="([^"]+)"/)?.[1] ?? ''));
 });

@@ -1,3 +1,4 @@
+import { useLanguage } from '../context/LanguageContext';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Monitor,
@@ -305,11 +306,12 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
   videoTitle,
   channelName = 'Your Channel',
 }) => {
+  const { t } = useLanguage();
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [activeChip, setActiveChip] = useState<string>('Tech & Software');
   const [userSlotIndex, setUserSlotIndex] = useState<number>(1);
-  
+
   // Clear any old legacy cache on component mount to prevent stale/mock data from surfacing
   const [videosList, setVideosList] = useState<SurroundingVideo[]>(() => {
     try {
@@ -336,6 +338,8 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
   });
 
   // Modal & Edit State
+  const manageTrigger = useRef<HTMLButtonElement>(null);
+  const manager = useRef<HTMLDialogElement>(null);
   const [isManageModalOpen, setIsManageModalOpen] = useState<boolean>(false);
   const [selectedUploadCategory, setSelectedUploadCategory] = useState<string>('Tech & Software');
   const [customTitleInput, setCustomTitleInput] = useState<string>('');
@@ -345,6 +349,13 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const singleReplaceInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const dialog = manager.current;
+    if (!dialog || !isManageModalOpen) return;
+    dialog.showModal();
+    return () => { dialog.close(); manageTrigger.current?.focus(); };
+  }, [isManageModalOpen]);
 
   useEffect(() => {
     try {
@@ -494,10 +505,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               <span>YouTube Homepage Feed Simulator</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-              Test Your Thumbnail in the Real YouTube Feed
+              {t.feedSimulationTitle}
             </h2>
             <p className="text-sm text-slate-400 mt-1 max-w-2xl">
-              Compare your thumbnail side-by-side with real high-performing covers across Tech & Software and Entertainment.
+              {t.feedSimulationDescription}
             </p>
           </div>
 
@@ -506,7 +517,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
             {/* Custom Cover Uploader Button */}
             <button
               type="button"
-              onClick={() => setIsManageModalOpen(true)}
+              ref={manageTrigger} aria-haspopup="dialog" onClick={() => setIsManageModalOpen(true)}
               className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-md hover:from-rose-500 hover:to-amber-500 transition-all cursor-pointer"
               title="Manage or upload custom thumbnail covers"
             >
@@ -518,6 +529,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
             <div className="bg-slate-950 p-1 rounded-xl border border-slate-800 flex items-center space-x-1">
               <button
                 type="button"
+                aria-label="Desktop view" aria-pressed={device === 'desktop'}
                 onClick={() => setDevice('desktop')}
                 className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   device === 'desktop' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
@@ -529,6 +541,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               </button>
               <button
                 type="button"
+                aria-label="Mobile view" aria-pressed={device === 'mobile'}
                 onClick={() => setDevice('mobile')}
                 className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   device === 'mobile' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
@@ -548,6 +561,8 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   theme === 'dark' ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
+                aria-label="Dark theme"
+                aria-pressed={theme === 'dark'}
                 title="Dark theme"
               >
                 <Moon className="w-3.5 h-3.5 text-sky-400" />
@@ -559,6 +574,8 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   theme === 'light' ? 'bg-slate-200 text-slate-900 font-bold shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
+                aria-label="Light theme"
+                aria-pressed={theme === 'light'}
                 title="Light theme"
               >
                 <Sun className="w-3.5 h-3.5 text-amber-500" />
@@ -571,6 +588,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               type="button"
               onClick={() => setUserSlotIndex((prev) => (prev + 1) % 4)}
               className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-950 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 transition-colors"
+              aria-label="Shuffle your thumbnail position in the feed"
               title="Shuffle your thumbnail position in the feed"
             >
               <Shuffle className="w-3.5 h-3.5 text-rose-400" />
@@ -596,9 +614,9 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
         >
           {/* Logo & Hamburger */}
           <div className="flex items-center space-x-4">
-            <button type="button" className="text-slate-400 hover:text-white transition-colors" aria-label="Menu">
+            <span aria-hidden="true"  className="text-slate-400 hover:text-white transition-colors" >
               <SlidersHorizontal className="w-5 h-5 rotate-90" />
-            </button>
+            </span>
             <div className="flex items-center space-x-1 cursor-default select-none">
               <div className="w-7 h-5 bg-red-600 rounded-md flex items-center justify-center shadow-sm">
                 <div className="w-0 h-0 border-y-[4px] border-y-transparent border-l-[7px] border-l-white ml-0.5" />
@@ -620,14 +638,15 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
             >
               <input
                 type="text"
-                readOnly
-                value="Ara"
+                readOnly tabIndex={-1}
+                value={t.feedSearchLabel}
+                aria-label={t.feedSearchLabel}
                 className={`w-full px-4 py-2 text-xs bg-transparent outline-none cursor-default select-none ${
                   theme === 'dark' ? 'text-slate-400' : 'text-slate-500'
                 }`}
               />
-              <button
-                type="button"
+              <span aria-hidden="true"
+
                 className={`px-5 py-2 border-l ${
                   theme === 'dark'
                     ? 'border-[#303030] bg-[#222222] text-slate-300 hover:bg-[#2a2a2a]'
@@ -635,36 +654,36 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 }`}
               >
                 <Search className="w-4 h-4" />
-              </button>
+              </span>
             </div>
-            <button
-              type="button"
+            <span aria-hidden="true"
+
               className={`ml-2 p-2 rounded-full ${
                 theme === 'dark' ? 'bg-[#222222] text-white' : 'bg-slate-100 text-slate-700'
               }`}
             >
               <Mic className="w-4 h-4" />
-            </button>
+            </span>
           </div>
 
           {/* Right Icons */}
           <div className="flex items-center space-x-3">
-            <button
-              type="button"
+            <span aria-hidden="true"
+
               className={`p-1.5 rounded-full ${
                 theme === 'dark' ? 'hover:bg-[#272727] text-slate-300' : 'hover:bg-slate-100 text-slate-700'
               }`}
             >
               <Video className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
+            </span>
+            <span aria-hidden="true"
+
               className={`p-1.5 rounded-full ${
                 theme === 'dark' ? 'hover:bg-[#272727] text-slate-300' : 'hover:bg-slate-100 text-slate-700'
               }`}
             >
               <Bell className="w-5 h-5" />
-            </button>
+            </span>
             <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-rose-500 to-amber-500 flex items-center justify-center text-white text-xs font-bold shadow-sm">
               Y
             </div>
@@ -688,6 +707,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               <button
                 key={chip}
                 type="button"
+                aria-pressed={activeChip === chip}
                 onClick={() => setActiveChip(chip)}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all flex items-center space-x-1.5 cursor-pointer ${
                   isSelected
@@ -768,7 +788,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                           <img
                             src={effectiveThumbnail}
                             alt="Your uploaded thumbnail"
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-contain"
                           />
 
                           {/* YouTube Timestamp Badge */}
@@ -847,7 +867,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                           </div>
 
                           {/* Quick Replace Cover Button on Card Hover */}
-                          <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex items-center space-x-1">
+                          <div className="absolute top-2 right-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 transition-opacity flex items-center space-x-1">
                             <button
                               type="button"
                               onClick={() => {
@@ -855,7 +875,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                                 singleReplaceInputRef.current?.click();
                               }}
                               className="p-1 rounded bg-black/80 hover:bg-rose-600 text-white text-[10px] backdrop-blur transition-colors"
-                              title="Replace this thumbnail"
+                              aria-label={t.replaceCover + video.title} title="Replace this thumbnail"
                             >
                               <ImageIcon className="w-3.5 h-3.5" />
                             </button>
@@ -952,17 +972,18 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
       {/* Modal: Manage & Upload Custom Covers */}
       {isManageModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <dialog ref={manager} aria-labelledby="cover-title" onCancel={() => setIsManageModalOpen(false)}
+          className="m-auto w-full max-w-3xl bg-transparent text-slate-100 backdrop:bg-black/80 p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
             {/* Modal Header */}
             <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Upload className="w-5 h-5 text-rose-500" />
-                <h3 className="font-bold text-lg text-white">Manage Covers & Add New Cover</h3>
+                <h3 id="cover-title" className="font-bold text-lg text-white">Manage Covers & Add New Cover</h3>
               </div>
               <button
                 type="button"
-                onClick={() => setIsManageModalOpen(false)}
+                aria-label={t.closeCovers} onClick={() => setIsManageModalOpen(false)}
                 className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -980,9 +1001,9 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">Category:</label>
+                    <label htmlFor="cover-category" className="block text-xs font-medium text-slate-400 mb-1">Category:</label>
                     <select
-                      value={selectedUploadCategory}
+                      id="cover-category" value={selectedUploadCategory}
                       onChange={(e) => setSelectedUploadCategory(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-rose-500 text-xs"
                     >
@@ -995,22 +1016,22 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">Video Title (Optional):</label>
+                    <label htmlFor="cover-title" className="block text-xs font-medium text-slate-400 mb-1">Video Title (Optional):</label>
                     <input
                       type="text"
                       placeholder="e.g. Surviving 100 Days in the Wild..."
-                      value={customTitleInput}
+                      id="cover-title" value={customTitleInput}
                       onChange={(e) => setCustomTitleInput(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-rose-500 text-xs"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1">Channel Name (Optional):</label>
+                    <label htmlFor="cover-channel" className="block text-xs font-medium text-slate-400 mb-1">Channel Name (Optional):</label>
                     <input
                       type="text"
                       placeholder="e.g. Marques Brownlee, NetworkChuck..."
-                      value={customChannelInput}
+                      id="cover-channel" value={customChannelInput}
                       onChange={(e) => setCustomChannelInput(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-rose-500 text-xs"
                     />
@@ -1028,15 +1049,15 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                     <span>Choose Image from Device</span>
                   </button>
 
-                  <span className="text-xs text-slate-500">or Image URL:</span>
+                  <label htmlFor="cover-url" className="text-xs text-slate-400">or Image URL:</label>
 
                   <form onSubmit={handleAddFromUrl} className="flex-1 flex min-w-[200px] gap-2">
                     <input
-                      type="url"
+                      type="url" id="cover-url"
                       placeholder="https://... image link"
                       value={customImageUrlInput}
                       onChange={(e) => setCustomImageUrlInput(e.target.value)}
-                      className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-rose-500"
+                      className="min-w-0 flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-rose-500"
                     />
                     <button
                       type="submit"
@@ -1109,7 +1130,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </section>
   );

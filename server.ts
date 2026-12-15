@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'path';
 import helmet from 'helmet';
+import authConfigHandler from './api/auth-config.js';
 import {
   handleAnalyzeThumbnailRequest,
   handleGenerateThumbnailConceptRequest,
@@ -49,6 +50,8 @@ app.use(express.json({ limit: MAX_JSON_BYTES, inflate: false }));
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', runtime: 'express-container' });
 });
+
+app.get('/api/auth-config', (req, res) => authConfigHandler(req as any, res as any));
 
 // Mode A: Analyze existing thumbnail
 app.post('/api/analyze-thumbnail', async (req, res) => {

@@ -1,16 +1,28 @@
 import React, { useState, useEffect, useRef } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { getBrowserSupabase } from './auth/supabase';
+import { createConceptClient, ConceptRequestError, visibleAudits } from './auth/concept-client';
+import { ConceptAccount } from './components/ConceptAccount';
 import { Header, type AppView } from './components/Header';
 import { ThumbnailForm } from './components/ThumbnailForm';
-import { YouTubeHomepagePreview } from './components/YouTubeHomepagePreview';
-import { InteractiveVisualAnalysis } from './components/InteractiveVisualAnalysis';
-import { AnalysisReportView } from './components/AnalysisReportView';
-import { ConceptGuideView } from './components/ConceptGuideView';
 import { IdeaStrategyView } from './components/IdeaStrategyView';
-import { HistoryView } from './components/HistoryView';
+import { HistoryView, readAudits } from './components/HistoryView';
 import { VideoInput, AnalysisResult, ConceptResult, SavedAudit } from './types';
 import { AlertCircle } from 'lucide-react';
 import { clearSavedThumbnailHistory, removeRevisionProgress } from './utils/qa-revisions';
 import { useLanguage } from './context/LanguageContext';
+
+const AnalysisReportView = React.lazy(() => import('./components/AnalysisReportView').then(module => ({ default: module.AnalysisReportView })));
+const ConceptGuideView = React.lazy(() => import('./components/ConceptGuideView').then(module => ({ default: module.ConceptGuideView })));
+const YouTubeHomepagePreview = React.lazy(() => import('./components/YouTubeHomepagePreview').then(module => ({ default: module.YouTubeHomepagePreview })));
+
+// Isolate malformed nested legacy fields and failed chunk loads from navigation.
+class ResultBoundary extends React.Component<React.PropsWithChildren<{ fallback: React.ReactNode }>> {
+  declare readonly props: React.PropsWithChildren<{ fallback: React.ReactNode }>;
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
 
 export default function App() {
   const { t } = useLanguage();
@@ -22,19 +34,40 @@ export default function App() {
   const [currentAnalysis, setCurrentAnalysis] = useState<AnalysisResult | null>(null);
   const [currentConcept, setCurrentConcept] = useState<ConceptResult | null>(null);
 
-  const [savedAudits, setSavedAudits] = useState<SavedAudit[]>(() => {
-    try {
-      const stored = localStorage.getItem('thumbmaster_audits');
-      const parsed: unknown = stored ? JSON.parse(stored) : [];
-      return Array.isArray(parsed) ? parsed.filter(audit =>
-        audit && typeof audit.id === 'string' && typeof audit.videoTitle === 'string' &&
-        ((audit.analysis && typeof audit.analysis === 'object' && !Array.isArray(audit.analysis)) ||
-         (audit.concept && typeof audit.concept === 'object' && !Array.isArray(audit.concept))),
-      ) : [];
-    } catch {
-      return [];
-    }
+  const [initialHistory] = useState(() => {
+    try { return readAudits(localStorage.getItem('thumbmaster_audits')); }
+    catch { return { audits: [], skipped: true }; }
   });
+  const [skipped, setSkipped] = useState(initialHistory.skipped);
+  const [savedAudits, setSavedAudits] = useState<SavedAudit[]>(initialHistory.audits);
+
+  const [authClient, setAuthClient] = useState<SupabaseClient | null>(null);
+  const conceptClient = useRef<ReturnType<typeof createConceptClient> | null>(null);
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [authVersion, setAuthVersion] = useState(0);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authUnavailable, setAuthUnavailable] = useState(false);
+  const [authRetry, setAuthRetry] = useState(0);
+  useEffect(() => {
+    let stopped = false;
+    setAuthUnavailable(false);
+    getBrowserSupabase().then(async client => {
+      if (stopped) return;
+      setAuthClient(client);
+      const controller = createConceptClient(client.auth, id => {
+        if (stopped) return;
+        setSessionExpired(false);
+        setAuthUserId(id); setAuthVersion(version => version + 1);
+        setCurrentConcept(null);
+        setActiveTab(tab => tab === 'concept' ? 'app' : tab);
+      });
+      conceptClient.current = controller;
+      await controller.ready;
+    }).catch(() => { if (!stopped) setAuthUnavailable(true); });
+    return () => { stopped = true; conceptClient.current?.dispose(); conceptClient.current = null; };
+  }, [authRetry]);
+  const accountAudits = visibleAudits(savedAudits, authUserId);
 
   const lastSavedAudits = useRef(savedAudits);
   useEffect(() => {
@@ -169,6 +202,7 @@ export default function App() {
   };
 
   const handleSelectAudit = (audit: SavedAudit) => {
+    if (audit.ownerUserId && audit.ownerUserId !== authUserId) return;
     setErrorMessage(null);
     if (audit.analysis) {
       setCurrentAnalysis({ ...audit.analysis, id: audit.id, uploadedImage: audit.analysis.uploadedImage || audit.thumbnailUrl });
@@ -182,11 +216,14 @@ export default function App() {
   };
 
   const handleClearHistory = () => {
-    if (!confirm('All saved history records will be deleted. Are you sure?')) return;
+    if (!confirm(t.confirmClearHistory)) return;
     try {
       clearSavedThumbnailHistory(window.localStorage);
       historyGeneration.current++;
-      setSavedAudits([]);
+      setSkipped(false);
+      const cleared: SavedAudit[] = [];
+      lastSavedAudits.current = cleared;
+      setSavedAudits(cleared);
       setCurrentAnalysis(null);
       setCurrentConcept(null);
     } catch {
@@ -205,13 +242,28 @@ export default function App() {
     }
   };
 
+  const analysisError = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (errorMessage) analysisError.current?.focus();
+    else if (activeTab === 'concept') document.getElementById('concept-result')?.focus();
+  }, [activeTab, currentConcept, errorMessage]);
+
+  const resultFallback = <div role="alert" className="mx-auto max-w-4xl p-4">
+    {t.resultUnavailable} <button type="button" className="underline" onClick={() => setActiveTab('history')}>{t.tabHistory}</button>
+  </div>;
+  const loading = <p role="status" className="p-4 text-center">{t.viewLoading}</p>;
+
   return (
     <div className="min-h-screen bg-slate-950 font-sans text-slate-100 flex flex-col selection:bg-rose-500 selection:text-white">
       {/* Top Header */}
-      <Header activeTab={activeTab} setActiveTab={setActiveTab} savedCount={savedAudits.length} />
+      <Header activeTab={activeTab} setActiveTab={setActiveTab} savedCount={accountAudits.length} />
 
       {/* Main Content View Switcher */}
       <main className="flex-1 pb-16">
+        {sessionExpired && !authUserId && <p role="alert" className="mx-auto max-w-4xl px-4 pt-3 text-sm text-amber-300">{t.session_expired}</p>}
+        <ConceptAccount client={authClient} signedIn={Boolean(authUserId)} open={authOpen} setOpen={setAuthOpen}
+          unavailable={authUnavailable} retry={() => setAuthRetry(value => value + 1)}
+          onSignOut={async () => { await conceptClient.current?.signOut(); }} />
         {activeTab === 'app' && (
           <div className="py-8 space-y-10">
             {/* Form Inputs */}
@@ -220,7 +272,7 @@ export default function App() {
             {/* Error Message */}
             {errorMessage && (
               <div className="max-w-4xl mx-auto px-4">
-                <div role="alert" className="bg-rose-950/80 border border-rose-500/50 rounded-xl p-4 flex items-center space-x-3 text-rose-300 text-sm">
+                <div role="alert" tabIndex={-1} ref={analysisError} className="bg-rose-950/80 border border-rose-500/50 rounded-xl p-4 flex items-center space-x-3 text-rose-300 text-sm">
                   <AlertCircle className="w-5 h-5 shrink-0 text-rose-400" />
                   <span>{errorMessage}</span>
                 </div>
@@ -228,38 +280,68 @@ export default function App() {
             )}
 
             {currentAnalysis && (
-              <>
-                <AnalysisReportView data={currentAnalysis} />
-                <details className="mx-auto max-w-5xl rounded-xl border border-slate-800 p-4 text-sm">
-                  <summary className="cursor-pointer font-semibold">{t.legacyVisualPreview}</summary>
-                  <InteractiveVisualAnalysis data={currentAnalysis} imageUrl={currentAnalysis.uploadedImage} />
-                </details>
-              </>
+              <ResultBoundary key={currentAnalysis.id} fallback={resultFallback}>
+                <React.Suspense fallback={loading}>
+                  <AnalysisReportView key={`${currentAnalysis.id}:${authVersion}`} data={currentAnalysis} onGenerateConcept={async () => {
+                    const generation = historyGeneration.current;
+                    const source = currentAnalysis;
+                    if (!conceptClient.current || authUnavailable) throw new ConceptRequestError('auth_unavailable');
+                    let response;
+                    try {
+                      response = await conceptClient.current.generate({ videoTitle: source.videoTitle,
+                        videoTopic: source.videoTopic, videoContext: source.videoContext });
+                    } catch (error) {
+                      if (error instanceof ConceptRequestError && ['sign_in_required', 'session_expired'].includes(error.code)) {
+                        setSessionExpired(error.code === 'session_expired');
+                        setAuthOpen(true);
+                        document.getElementById('concept-account')?.scrollIntoView({ block: 'center' });
+                      }
+                      throw error;
+                    }
+                    if (!response) return;
+                    if (generation !== historyGeneration.current) return;
+                    const id = crypto.getRandomValues(new Uint32Array(4)).join('-');
+                    const concept = { ...response.data, id, videoTitle: source.videoTitle, videoTopic: source.videoTopic };
+                    setCurrentConcept(concept);
+                    setSavedAudits(prev => [{ id, ownerUserId: response.ownerUserId, timestamp: Date.now(), videoTitle: source.videoTitle || '',
+                      videoTopic: source.videoTopic || '', hasImage: false, concept }, ...prev]);
+                    setActiveTab('concept');
+                  }} />
+                </React.Suspense>
+              </ResultBoundary>
             )}
           </div>
         )}
 
         {activeTab === 'concept' && currentConcept && (
-          <section aria-label={t.savedConcept} className="py-6">
+          <section id="concept-result" tabIndex={-1} aria-label={t.savedConcept} className="py-6">
             <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4">
               <p className="text-sm font-semibold text-amber-300">{t.savedConcept}</p>
               <button type="button" className="text-sm text-sky-300 underline" onClick={() => setActiveTab('history')}>
                 {t.tabHistory}
               </button>
             </div>
-            <ConceptGuideView data={currentConcept} onOpenSimulator={() => setActiveTab('simulator')} />
+            <ResultBoundary key={currentConcept.id} fallback={resultFallback}>
+              <React.Suspense fallback={loading}>
+                <ConceptGuideView data={currentConcept} onOpenSimulator={() => setActiveTab('simulator')} />
+              </React.Suspense>
+            </ResultBoundary>
           </section>
         )}
 
         {activeTab === 'simulator' && (
           <div className="py-6 space-y-6">
-            <YouTubeHomepagePreview
-              thumbnailUrl={
-                currentAnalysis?.uploadedImage || currentConcept?.generatedImageUrl
-              }
-              videoTitle={currentAnalysis?.videoTitle || currentConcept?.videoTitle}
-              channelName="Creator Studio"
-            />
+            <ResultBoundary fallback={resultFallback}>
+              <React.Suspense fallback={loading}>
+              <YouTubeHomepagePreview
+                thumbnailUrl={
+                  currentAnalysis?.uploadedImage || currentConcept?.generatedImageUrl
+                }
+                videoTitle={currentAnalysis?.videoTitle || currentConcept?.videoTitle}
+                channelName="Creator Studio"
+              />
+              </React.Suspense>
+            </ResultBoundary>
             {currentConcept && (
               <button type="button" className="mx-auto block text-sm text-sky-300 underline" onClick={() => setActiveTab('concept')}>
                 {t.backToSavedConcept}
@@ -270,9 +352,10 @@ export default function App() {
 
         {activeTab === 'strategy' && <IdeaStrategyView />}
 
+        {activeTab === 'history' && skipped && <p role="status" className="p-4 text-center text-amber-300">{t.skippedRecords}</p>}
         {activeTab === 'history' && (
           <HistoryView
-            audits={savedAudits}
+            audits={accountAudits}
             onSelectAudit={handleSelectAudit}
             onClearHistory={handleClearHistory}
             onRemoveAudit={handleRemoveAudit}

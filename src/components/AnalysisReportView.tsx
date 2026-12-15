@@ -1,3 +1,6 @@
+import { ConceptRequestError } from '../auth/concept-client';
+import { YouTubeHomepagePreview } from './YouTubeHomepagePreview';
+import { InteractiveVisualAnalysis } from './InteractiveVisualAnalysis';
 import React, { useRef, useState } from 'react';
 import { AnalysisResult, QaFinding } from '../types';
 import { CheckCircle2, AlertTriangle, Lightbulb, Eye, Flame, Award, Smartphone, Type as TypeIcon, Sparkles, Wand2, Copy, Check, Brain } from 'lucide-react';
@@ -21,9 +24,19 @@ const qaStatusColor = {
   passed: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200',
 };
 
-function AnalysisOverviewBanner({ data }: { data: AnalysisResult }) {
+interface ReportProps {
+  data: AnalysisResult;
+  onGenerateConcept?: () => Promise<void>;
+}
+
+function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
   const { t } = useLanguage();
 
+  const heading = useRef<HTMLHeadingElement>(null);
+  React.useEffect(() => { heading.current?.focus(); }, [data.id]);
+  const feed = useRef<HTMLElement>(null);
+  const [conceptLoading, setConceptLoading] = useState(false);
+  const [conceptError, setConceptError] = useState('');
   const [selectedFinding, setSelectedFinding] = useState<QaFinding>();
   const [loadedImage, setLoadedImage] = useState<string>();
   const preview = useRef<HTMLDivElement>(null);
@@ -37,7 +50,7 @@ function AnalysisOverviewBanner({ data }: { data: AnalysisResult }) {
   }));
 
   return (
-    <div className="max-w-5xl mx-auto px-4">
+    <div className="mx-auto w-full min-w-0">
       <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-6 sm:p-8 shadow-2xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-rose-500/10 rounded-full blur-3xl pointer-events-none" />
 
@@ -75,18 +88,42 @@ function AnalysisOverviewBanner({ data }: { data: AnalysisResult }) {
           )}
 
           <div className="min-w-0 flex-1 space-y-3">
-            <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+            <h1 ref={heading} tabIndex={-1} className="break-words text-xl sm:text-2xl font-bold text-white tracking-tight">
               "{data.videoTitle || 'YouTube Video'}"
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 line-clamp-2">
+            <p className="break-words text-xs sm:text-sm text-slate-300 line-clamp-2">
               {data.videoTopic}
             </p>
-
-
+            <div className="flex flex-wrap gap-3 pt-2">
+              <button type="button" className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-sky-400" onClick={() => { feed.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); feed.current?.focus({ preventScroll: true }); }}>
+                {t.previewFeedAction}
+              </button>
+              {onGenerateConcept && <button type="button" aria-disabled={conceptLoading} aria-busy={conceptLoading} className="rounded-xl border border-rose-700 bg-rose-950 px-4 py-3 text-sm font-semibold text-rose-200 aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-rose-400"
+                onClick={async () => {
+                  if (conceptLoading) return;
+                  setConceptLoading(true); setConceptError('');
+                  try { await onGenerateConcept(); }
+                  catch (error) { setConceptError(error instanceof ConceptRequestError ? t[error.code] : t.conceptRequestFailed); }
+                  finally { setConceptLoading(false); }
+                }}>{conceptLoading ? t.conceptRequestLoading : t.alternativeConceptAction}</button>}
+            </div>
+            <p className="text-xs text-slate-400">{t.conceptAccessNote}</p>
+            <span role="status" className="sr-only">{conceptLoading ? t.conceptRequestLoading : ''}</span>
+            {conceptError && <p role="alert" className="text-sm text-rose-300">{conceptError}</p>}
           </div>
-
+          <div className="w-full shrink-0 rounded-2xl border border-slate-700 bg-slate-950 p-5 text-center md:w-48">
+            <p className="text-xs font-semibold uppercase text-slate-400">{t.heuristicAssessment}</p>
+            <p className="mt-2 text-4xl font-black text-white">{Number.isFinite(data.overallCtrScore) ? data.overallCtrScore : '—'}<span className="text-sm font-normal text-slate-400">/100</span></p>
+            {data.ctrGrade && <p className="mt-2 text-sm font-semibold text-emerald-300">{t.gradeLabel}: {data.ctrGrade}</p>}
+            <p className="mt-3 text-xs text-slate-400">{t.heuristicDisclaimer}</p>
+          </div>
         </div>
-
+      </div>
+      <section ref={feed} tabIndex={-1} aria-label={t.previewFeedAction} className="my-8 scroll-mt-24 rounded-2xl focus-visible:outline-2 focus-visible:outline-sky-400">
+        {data.uploadedImage && <YouTubeHomepagePreview thumbnailUrl={data.uploadedImage} videoTitle={data.videoTitle} channelName="Creator Studio" />}
+      </section>
+      {data.uploadedImage ? <InteractiveVisualAnalysis key={data.id} data={data} imageUrl={data.uploadedImage} /> : <p className="my-6 rounded-xl border border-slate-700 p-4 text-sm text-slate-300">{t.visualImageUnavailable}</p>}
+      <div className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-6">
         <section aria-labelledby="qa-findings-title" className="relative mt-6 space-y-4 border-t border-slate-800 pt-5">
           <h2 id="qa-findings-title" className="text-lg font-bold text-white">{t.qaFindingsTitle}</h2>
           {data.qaFindingsUnavailable && (
@@ -168,7 +205,7 @@ function AnalysisOverviewBanner({ data }: { data: AnalysisResult }) {
   );
 };
 
-export function AnalysisReportView({ data }: { data: AnalysisResult }) {
+export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConcept }) => {
   const { t } = useLanguage();
 
   const abTest = data.abTestDetails;
@@ -176,8 +213,8 @@ export function AnalysisReportView({ data }: { data: AnalysisResult }) {
     (abTest && 'hypothesis' in abTest ? abTest.hypothesis as typeof abTest.hypothesisAnalysis : undefined);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8 px-4 py-6 text-slate-100">
-      <AnalysisOverviewBanner data={data} />
+    <div className="mx-auto max-w-7xl space-y-8 px-4 py-6 text-slate-100">
+      <AnalysisOverviewBanner data={data} onGenerateConcept={onGenerateConcept} />
       <ThumbnailRevisionPlanSection key={data.id} data={data} />
       <ViewerInstinctCard data={data} />
 

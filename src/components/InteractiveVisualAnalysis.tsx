@@ -1,3 +1,4 @@
+import { useLanguage } from '../context/LanguageContext';
 import React, { useState } from 'react';
 import { AnalysisResult } from '../types';
 import {
@@ -80,6 +81,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
   data,
   imageUrl,
 }) => {
+  const { t } = useLanguage();
   const [selectedCategory, setSelectedCategory] = useState<CategoryKey | null>('attention');
   const [isMobileSimulated, setIsMobileSimulated] = useState<boolean>(false);
 
@@ -233,28 +235,26 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
           <div>
             <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-xs font-semibold text-rose-400 mb-2">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Section 2 • Interactive Visual Diagnostic Layer</span>
+              <span>AI visual estimates</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-              Interactive Visual Analysis
+              {t.visualAnalysisTitle}
             </h2>
             <p className="text-sm text-slate-400 mt-1 max-w-2xl">
-              Inspect your thumbnail with targeted visual diagnostic overlays. Select any category to view its estimated focal regions and design considerations.
+              {t.visualAnalysisDescription}
             </p>
           </div>
 
           {/* Quick Clear Action */}
           <div className="flex items-center space-x-2">
-            {selectedCategory && (
-              <button
+              <button aria-disabled={!selectedCategory}
                 type="button"
                 onClick={handleClear}
                 className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-950 border border-slate-800 text-slate-400 hover:text-white hover:border-slate-700 transition-colors shadow-sm"
               >
                 <X className="w-3.5 h-3.5" />
-                <span>Clear Markers</span>
+                <span>{t.clearVisualMarkers}</span>
               </button>
-            )}
           </div>
         </div>
 
@@ -291,6 +291,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                 <button
                   key={cat.key}
                   type="button"
+                  aria-pressed={selectedCategory === cat.key}
                   onClick={() => handleCategoryClick(cat.key)}
                   className={`group flex items-center space-x-2.5 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-[13px] font-bold transition-all duration-200 shadow-sm cursor-pointer select-none ${
                     isActive
@@ -352,18 +353,12 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
         {/* Left Column: Scalable Thumbnail with Overlay System */}
         <div className="lg:col-span-8 bg-slate-900/90 rounded-2xl border border-slate-800 p-4 sm:p-5 shadow-2xl relative overflow-hidden">
           {/* Active Category Status Banner */}
-          <div className="flex items-center justify-between mb-3 text-xs">
+          <div className="flex flex-wrap gap-2 items-center justify-between mb-3 text-xs" role="status">
             <div className="flex items-center space-x-2">
               <span className="text-slate-400">Current Overlay:</span>
               {selectedCategory ? (
                 <span className="font-bold text-white capitalize bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
-                  {selectedCategory === 'visualFocus'
-                    ? 'Visual Focus'
-                    : selectedCategory === 'titleMatch'
-                    ? 'Title Match'
-                    : selectedCategory === 'mobileView'
-                    ? 'Mobile View'
-                    : selectedCategory}
+                  {categories.find(category => category.key === selectedCategory)?.label}
                 </span>
               ) : (
                 <span className="text-slate-500 italic">None (Clean Image View)</span>
@@ -373,6 +368,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
             {selectedCategory === 'mobileView' && (
               <button
                 type="button"
+                aria-pressed={isMobileSimulated}
                 onClick={() => setIsMobileSimulated((prev) => !prev)}
                 className="text-[11px] text-rose-400 hover:text-rose-300 font-medium underline"
               >
@@ -384,7 +380,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
           {/* Scalable 16:9 Thumbnail Sandbox */}
           <div className="flex justify-center items-center">
             <div
-              className={`relative aspect-video rounded-xl overflow-hidden bg-black shadow-inner transition-all duration-300 ${
+              className={`relative rounded-xl overflow-hidden bg-black shadow-inner transition-all duration-300 ${
                 isMobileSimulated && selectedCategory === 'mobileView'
                   ? 'w-[200px] border-2 border-slate-700 shadow-2xl'
                   : 'w-full'
@@ -394,7 +390,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
               <img
                 src={thumbnailSrc}
                 alt="Interactive analyzed thumbnail"
-                className="w-full h-full object-cover select-none"
+                className="block w-full h-auto select-none"
               />
 
               {/* OVERLAY: ATTENTION */}
@@ -644,8 +640,8 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-slate-400 pt-1 border-t border-slate-900">
-                    <span>Glance Speed:</span>
-                    <span className="text-emerald-400 font-medium">Subconscious Rapid Parse</span>
+                    <span>{t.visualAssessmentSource}</span>
+                    <span className="text-emerald-400 font-medium">{t.visualAssessmentEstimate}</span>
                   </div>
                 </div>
               </div>

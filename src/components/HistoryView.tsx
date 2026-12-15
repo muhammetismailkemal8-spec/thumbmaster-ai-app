@@ -3,6 +3,26 @@ import { SavedAudit } from '../types';
 import { History, Trash2, ArrowRight } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
+export function readAudits(raw: string | null): { audits: SavedAudit[]; skipped: boolean } {
+  let records: unknown;
+  try { records = JSON.parse(raw ?? '[]'); }
+  catch { return { audits: [], skipped: true }; }
+  if (!Array.isArray(records)) return { audits: [], skipped: true };
+  const ids = new Set<string>();
+  const object = (item: unknown) => item && typeof item === 'object' && !Array.isArray(item);
+  const audits = records.filter(item => {
+    if (!object(item) || typeof item.id !== 'string' || !item.id.trim() || ids.has(item.id) ||
+        typeof item.videoTitle !== 'string' || (item.videoTopic != null && typeof item.videoTopic !== 'string') ||
+        (item.timestamp != null && !Number.isFinite(new Date(item.timestamp).getTime())) ||
+        (item.thumbnailUrl != null && typeof item.thumbnailUrl !== 'string') ||
+        (item.ownerUserId != null && (typeof item.ownerUserId !== 'string' || !item.ownerUserId.trim())) ||
+        !(item.analysis ? object(item.analysis) : object(item.concept))) return false;
+    ids.add(item.id);
+    return true;
+  });
+  return { audits, skipped: audits.length !== records.length };
+}
+
 interface HistoryViewProps {
   audits: SavedAudit[];
   onSelectAudit: (audit: SavedAudit) => void;
@@ -62,9 +82,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           >
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-3">
-                <div className="flex-1">
+                <div className="min-w-0 flex-1">
                   <span className="text-[10px] text-slate-400 font-mono">
-                    {new Date(audit.timestamp).toLocaleDateString('en-US', {
+                    {audit.timestamp == null ? t.unknownDate : new Date(audit.timestamp).toLocaleDateString('en-US', {
                       day: 'numeric',
                       month: 'short',
                       year: 'numeric',
@@ -88,7 +108,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               <p className="text-xs text-slate-300 line-clamp-2">{audit.videoTopic}</p>
             </div>
 
-            <div className="flex items-center justify-between pt-3 border-t border-slate-800/80">
+            <div className="flex flex-wrap gap-2 items-center justify-between pt-3 border-t border-slate-800/80">
               <button
                 onClick={() => onRemoveAudit(audit.id)}
                 className="text-slate-500 hover:text-rose-400 text-xs flex items-center space-x-1 transition-colors"

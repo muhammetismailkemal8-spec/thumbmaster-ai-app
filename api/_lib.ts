@@ -137,23 +137,26 @@ export function getSupabase(): SupabaseClient | null {
   return supabaseClient;
 }
 
-export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: AuthUser; error?: string }> {
+export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: AuthUser; error?: string; status?: 503 }> {
   if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
     return { user: undefined };
   }
 
-  const token = authHeader.split(' ')[1]?.trim();
+  const token = /^Bearer ([^\s]+)$/.exec(authHeader)?.[1];
   if (!token) {
     return { user: undefined };
   }
 
   const supabase = getSupabase();
   if (!supabase) {
-    return { user: undefined };
+    return { error: 'Authentication service unavailable.', status: 503 };
   }
 
   try {
     const { data, error } = await supabase.auth.getUser(token);
+    if (error && (!error.status || error.status >= 500)) {
+      return { error: 'Authentication service unavailable.', status: 503 };
+    }
     if (error || !data.user) {
       return { error: 'Unauthorized: Invalid or expired authentication token.' };
     }
@@ -171,7 +174,7 @@ export async function verifyAuthHeader(authHeader?: string): Promise<{ user?: Au
     };
   } catch (err) {
     console.error('Supabase authentication failed.');
-    return { error: 'Unauthorized: Failed to authenticate token.' };
+    return { error: 'Authentication service unavailable.', status: 503 };
   }
 }
 
@@ -900,8 +903,27 @@ export function normalizeAlignmentVerdict(
   return { verdict: cleanVerdict, relationshipType, score: normalizedScore };
 }
 
+// Match the hotfix for both Vercel and standalone production servers.
+// Enabling AI still requires shared reservations and provider spending controls.
+function isProductionRuntime(): boolean {
+  return process.env.VERCEL_ENV === 'production' ||
+    (process.env.NODE_ENV === 'production' &&
+      !(process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'preview'));
+}
+
+function productionAiClosed(): boolean {
+  return isProductionRuntime() && process.env.PRODUCTION_AI_ENABLED !== 'true';
+}
+
+function rejectDisabledProductionAi(res: any) {
+  return res.status(503).json({
+    success: false, code: 'ai_disabled',
+    error: 'AI analysis and concept generation are temporarily unavailable. Please try again later.',
+  });
+}
+
 function distributedQuotaRequired(): boolean {
-  return process.env.NODE_ENV === 'production' ||
+  return isProductionRuntime() ||
     (process.env.VERCEL === '1' && process.env.VERCEL_ENV !== 'development');
 }
 
@@ -942,7 +964,7 @@ function rejectQuota(req: any, res: any, reservation: Exclude<QuotaReservation, 
       /^(?:[a-z]{3}\d::?){1,4}[a-z0-9]{3,12}-\d{10,16}-[a-f0-9]{6,24}$/i.test(header)
       ? header : undefined;
     console.warn(JSON.stringify({ reason: reservation.reason, requestId, upstreamStatus: reservation.upstreamStatus }));
-    return res.status(503).json({ success: false, error: 'AI requests are temporarily unavailable. Please try again later.' });
+    return res.status(503).json({ success: false, code: 'budget_unavailable', error: 'AI requests are temporarily unavailable. Please try again later.' });
   }
   const retryAfter = Math.max(1, Math.ceil((reservation.resetTime - Date.now()) / 1000));
   res.setHeader('Retry-After', String(retryAfter));
@@ -1177,11 +1199,13 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
 
+  if (productionAiClosed()) return rejectDisabledProductionAi(res);
+
   try {
     const authHeader = req.headers?.authorization || req.headers?.Authorization;
     const authResult = await verifyAuthHeader(authHeader);
     if (authResult.error) {
-      return res.status(401).json({ success: false, error: authResult.error });
+      return res.status(authResult.status ?? 401).json({ success: false, code: authResult.status === 503 ? 'auth_unavailable' : 'session_expired', error: authResult.error });
     }
 
     const user = authResult.user;
@@ -1249,13 +1273,14 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       });
     }
 
-    const ai = getGenAIClient();
     const localPreview = isQaBranchPreview();
     if (localPreview) {
       // All callers share one small allowance per warm Preview function instance.
       key = 'preview:analyze-thumbnail';
       allowedLimit = 5;
     }
+    // Validate local configuration before consuming quota. The SDK sends nothing until generation.
+    const ai = getGenAIClient();
     const record = await reserveDailyQuota(key, allowedLimit, localPreview);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
 
@@ -2323,7 +2348,7 @@ Category / Niche: "${category || 'General'}"`;
       return res.status(504).json({ success: false, error: 'AI request timed out. Please try again.' });
     }
     if (error?.message?.includes('GEMINI_API_KEY')) {
-      errorMessage = 'Server Configuration Error: GEMINI_API_KEY is not set.';
+      errorMessage = 'Server Configuration Error: AI service unavailable.';
     } else if (
       error?.status === 503 ||
       error?.message?.includes('503') ||
@@ -2356,11 +2381,13 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
 
+  if (productionAiClosed()) return rejectDisabledProductionAi(res);
+
   try {
     const authHeader = req.headers?.authorization || req.headers?.Authorization;
     const authResult = await verifyAuthHeader(authHeader);
     if (authResult.error) {
-      return res.status(401).json({ success: false, error: authResult.error });
+      return res.status(authResult.status ?? 401).json({ success: false, code: authResult.status === 503 ? 'auth_unavailable' : 'session_expired', error: authResult.error });
     }
 
     const user = authResult.user;
@@ -2436,6 +2463,7 @@ export async function handleGenerateThumbnailConceptRequest(req: any, res: any) 
     const emotionGoal = emotionCheck.sanitized;
     const customStyle = styleCheck.sanitized;
 
+    // Validate local configuration before consuming quota. The SDK sends nothing until generation.
     const ai = getGenAIClient();
     const record = await reserveDailyQuota(key, allowedLimit);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
@@ -2648,7 +2676,7 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
     try {
       if (!modelResponseFitsBudget(resultText)) throw new Error('Model response exceeded limits');
       parsedData = cleanAndParseJson(resultText);
-      if (!validModelObject(parsedData)) throw new Error('Invalid model response');
+      if (!validModelObject(parsedData) || typeof parsedData.conceptTitle !== 'string' || !parsedData.conceptTitle.trim()) throw new Error('Invalid model response');
     } catch {
       console.error('Rejected invalid model response in generate-thumbnail-concept.');
       return res.status(502).json({
@@ -2683,7 +2711,7 @@ Custom Style Preference: "${customStyle || 'Modern, high-contrast, cinematic lig
       return res.status(504).json({ success: false, error: 'AI request timed out. Please try again.' });
     }
     if (error?.message?.includes('GEMINI_API_KEY')) {
-      errorMessage = 'Server Configuration Error: GEMINI_API_KEY is not set.';
+      errorMessage = 'Server Configuration Error: AI service unavailable.';
     } else if (
       error?.status === 503 ||
       error?.message?.includes('503') ||

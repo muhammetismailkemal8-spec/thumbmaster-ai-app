@@ -1,1 +1,10 @@
 @import "tailwindcss";
+
+:where(button, input, textarea, select, summary, a, [tabindex]) {
+  scroll-margin-block: 7rem 1rem;
+}
+:is(button, input, textarea, select, summary, a, [tabindex]):focus-visible {
+  outline: 3px solid #38bdf8;
+  outline-offset: 2px;
+}
+main { overflow-wrap: anywhere; }

@@ -18,7 +18,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, savedCo
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col items-start gap-1 py-2 lg:flex-row lg:items-center lg:justify-between lg:gap-2 lg:py-0 lg:min-h-16">
           {/* Logo & Brand */}
-          <div className="flex items-center space-x-3 cursor-pointer" onClick={() => setActiveTab('app')}>
+          <button type="button" className="flex items-center space-x-3 cursor-pointer" onClick={() => setActiveTab('app')}>
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-red-600 via-rose-500 to-amber-500 flex items-center justify-center shadow-lg shadow-rose-950/50">
               <Youtube className="w-6 h-6 text-white" />
             </div>
@@ -31,14 +31,15 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, savedCo
                   AI v2.0
                 </span>
               </div>
-              <p className="text-xs text-slate-400 hidden sm:block">{t.brandSubtitle}</p>
+
             </div>
-          </div>
+          </button>
 
           {/* Navigation Tabs */}
           <div className="w-full lg:w-auto">
             <nav className="grid grid-cols-2 gap-1 lg:flex lg:items-center lg:gap-2">
               <button
+                aria-current={activeTab === 'app' ? 'page' : undefined}
                 onClick={() => setActiveTab('app')}
                 className={`flex min-w-0 items-center justify-center gap-1 px-1 py-2 rounded-lg text-xs sm:gap-2 sm:px-3 sm:text-sm font-medium transition-all ${
                   activeTab === 'app'
@@ -52,7 +53,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, savedCo
               </button>
 
               <button
-                aria-label={t.tabHistory}
+                aria-label={t.tabHistory} aria-current={activeTab === 'history' ? 'page' : undefined}
                 onClick={() => setActiveTab('history')}
                 className={`relative flex min-w-0 items-center justify-center gap-1 px-1 py-2 rounded-lg text-xs sm:gap-2 sm:px-3 sm:text-sm font-medium transition-all ${
                   activeTab === 'history'

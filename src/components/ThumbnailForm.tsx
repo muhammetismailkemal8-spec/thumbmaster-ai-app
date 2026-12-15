@@ -89,20 +89,37 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
   const thumbnailImage = preparedImage?.dataUrl ?? null;
   const uploadVersion = useRef(0);
 
+  const [uploadError, setUploadError] = useState('');
+  const [processing, setProcessing] = useState(false);
+  const uploadButton = useRef<HTMLButtonElement>(null);
+  const removeButton = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const processImageFile = async (file: File) => {
     const version = ++uploadVersion.current;
     setPreparedImage(undefined);
+    setUploadError('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    setProcessing(false);
     if (file.size > MAX_SOURCE_IMAGE_BYTES) {
-      alert(t.alertMax10mb);
+      setUploadError(t.alertMax10mb);
+      uploadButton.current?.focus();
       return;
     }
     try {
+      setProcessing(true);
       const prepared = await prepareImageForUpload(file);
-      if (version === uploadVersion.current) setPreparedImage(prepared);
-    } catch (error) {
-      if (version === uploadVersion.current) alert(error instanceof Error ? error.message : 'The image could not be processed.');
+      if (version === uploadVersion.current) {
+        setPreparedImage(prepared);
+        requestAnimationFrame(() => removeButton.current?.focus());
+      }
+    } catch {
+      if (version === uploadVersion.current) {
+        setUploadError(t.imageReadFailed);
+        uploadButton.current?.focus();
+      }
+    } finally {
+      if (version === uploadVersion.current) setProcessing(false);
     }
   };
 
@@ -137,7 +154,8 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
     }
 
     if (!thumbnailImage) {
-      alert(t.alertUploadImage);
+      setUploadError(t.alertUploadImage);
+      uploadButton.current?.focus();
       return;
     }
 
@@ -191,10 +209,10 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Video Title */}
           <div className="space-y-2 md:col-span-2">
-            <label className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
+            <label htmlFor="video-title" className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
               {t.field1Label} <span className="text-rose-400">*</span>
             </label>
-            <input
+            <input id="video-title"
               type="text"
               value={videoTitle}
               onChange={(e) => setVideoTitle(e.target.value)}
@@ -206,10 +224,10 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
 
           {/* Video Topic / Description */}
           <div className="space-y-2 md:col-span-2">
-            <label className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
+            <label htmlFor="video-topic" className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
               {t.field2Label} <span className="text-rose-400">*</span>
             </label>
-            <textarea
+            <textarea id="video-topic"
               value={videoTopic}
               onChange={(e) => setVideoTopic(e.target.value)}
               rows={3}
@@ -221,10 +239,10 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
 
           {/* Video Context (Optional) */}
           <div className="space-y-2 md:col-span-2">
-            <label className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
+            <label htmlFor="video-context" className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
               Video context (optional)
             </label>
-            <textarea
+            <textarea id="video-context"
               value={videoContext}
               onChange={(e) => setVideoContext(e.target.value)}
               rows={2}
@@ -238,8 +256,8 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
 
           {/* Category */}
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-300">{t.categoryLabel}</label>
-            <select
+            <label htmlFor="video-category" className="block text-xs font-semibold text-slate-300">{t.categoryLabel}</label>
+            <select id="video-category"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-rose-500"
@@ -257,8 +275,8 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
 
           {/* Target Audience */}
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-300">{t.audienceLabel}</label>
-            <input
+            <label htmlFor="target-audience" className="block text-xs font-semibold text-slate-300">{t.audienceLabel}</label>
+            <input id="target-audience"
               type="text"
               value={targetAudience}
               onChange={(e) => setTargetAudience(e.target.value)}
@@ -269,15 +287,17 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
         </div>
 
         <div className="space-y-3">
-          <label className="block text-xs font-semibold text-slate-300">{t.uploadLabel}</label>
+          <span className="block text-xs font-semibold text-slate-300">
+            {thumbnailImage ? t.uploadLabel : <label htmlFor="thumbnail-file">{t.uploadLabel}</label>}
+          </span>
 
           {thumbnailImage ? (
             <div className="relative rounded-xl overflow-hidden border border-slate-700 max-w-lg mx-auto bg-black aspect-video group">
-              <img src={thumbnailImage} alt="Uploaded thumbnail" className="w-full h-full object-cover" />
+              <img src={thumbnailImage} alt="Uploaded thumbnail" className="w-full h-full object-contain" />
               <button
                 type="button"
-                aria-label={t.removeUploadedThumbnail}
-                onClick={() => { ++uploadVersion.current; setPreparedImage(undefined); }}
+                id="remove-image" ref={removeButton} aria-label={t.removeUploadedThumbnail}
+                onClick={() => { ++uploadVersion.current; setPreparedImage(undefined); requestAnimationFrame(() => uploadButton.current?.focus()); }}
                 className="absolute top-3 right-3 p-1.5 rounded-full bg-slate-900/80 text-white hover:bg-rose-600 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -293,13 +313,13 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
               className="border-2 border-dashed border-slate-700 hover:border-rose-500 rounded-xl text-center transition-colors bg-slate-950/50"
             >
               <input
-                type="file"
+                type="file" id="thumbnail-file"
                 ref={fileInputRef}
                 onChange={handleImageUpload}
                 accept="image/*"
                 className="hidden"
               />
-              <button type="button" onClick={() => fileInputRef.current?.click()}
+              <button type="button" ref={uploadButton} onClick={() => fileInputRef.current?.click()}
                 className="w-full cursor-pointer space-y-3 rounded-xl p-8 focus-visible:outline-2 focus-visible:outline-sky-400">
                 <span className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center mx-auto text-rose-400">
                   <Upload className="w-6 h-6" />
@@ -311,6 +331,8 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
               </button>
             </div>
           )}
+          <span role="status" className="text-sm">{processing ? t.processingImage : isLoading ? t.loadingText : ''}</span>
+          {uploadError && <p role="alert" className="text-sm text-rose-300">{uploadError}</p>}
           {preparedImage && (
             <details className="rounded-lg border border-slate-800 p-3 text-sm">
               <summary className="cursor-pointer font-semibold text-slate-200">{t.qaImageChecks}</summary>
@@ -331,7 +353,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
 
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || processing}
           className={`w-full py-4 rounded-xl font-bold text-sm text-white flex items-center justify-center space-x-2 transition-all shadow-lg ${
             isLoading
               ? 'bg-slate-800 cursor-not-allowed text-slate-400'
