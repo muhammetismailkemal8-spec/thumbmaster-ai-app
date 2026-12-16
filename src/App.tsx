@@ -142,6 +142,11 @@ export default function App() {
         Array.isArray(resData.data) || (resData.data.qaFindings != null && !Array.isArray(resData.data.qaFindings))) {
       const messages = new Map([
         ['insufficient_observations', 'There was too little visual evidence. Try a clearer thumbnail.'],
+        ['preview_limit', t.analysisPreviewLimit],
+        ['model_request', t.analysisConfigError],
+        ['invalid_image', t.analysisInvalidImage],
+        ['model_blocked', t.analysisBlocked],
+        ['model_empty', t.analysisEmpty],
         ['model_auth', 'AI service access is unavailable.'],
         ['ai_configuration', 'AI analysis is not configured.'],
         ['ai_disabled', 'AI analysis is temporarily disabled.'],
@@ -152,6 +157,7 @@ export default function App() {
         [400, 'Check your title, description and thumbnail format.'],
         [413, 'This upload is too large. Try a smaller image.'],
         [429, 'Analysis limit reached. Please try again later.'],
+        [500, t.analysisServerError],
         [502, 'The AI response was invalid. Please try again.'],
         [503, 'AI analysis is temporarily unavailable. Please try again later.'],
         [504, 'AI analysis timed out. Please try again.'],

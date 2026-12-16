@@ -1,3 +1,4 @@
+import { geminiFailure, ResponseFailure } from './_gemini-errors.js';
 import { readVisualAssessments, visualInstruction, visualSchema } from './_visual-assessments.js';
 import { compatibleQuantityContext, mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
@@ -993,7 +994,7 @@ function rejectQuota(req: any, res: any, reservation: Exclude<QuotaReservation, 
     success: false, error: 'Daily service capacity reached. Please try again after midnight UTC.', retryAfterSeconds: retryAfter,
   });
   return res.status(429).json({
-    success: false, error: 'Daily quota reached. Quota resets at midnight UTC.',
+    success: false, ...(isProtectedQaPreview() ? { code: 'preview_limit' } : {}), error: 'Daily quota reached. Quota resets at midnight UTC.',
     retryAfter, retryAfterSeconds: retryAfter,
     quota: { remaining: 0, limit, resetAt: new Date(reservation.resetTime).toISOString() },
   });
@@ -1032,15 +1033,18 @@ export async function generateContentWithFallback(
     { model: 'gemini-flash-latest', thinkingBudget: undefined },
   ];
 
-  let lastError: any = null;
+  let lastError: unknown;
+  let useBaseSchema = false;
+  const analysis = operationName === 'analyze-thumbnail';
 
   for (let i = 0; i < candidateModels.length; i++) {
     signal.throwIfAborted();
     if (i > 0) await options.reserveFallback?.();
     signal.throwIfAborted();
     const { model, thinkingBudget } = candidateModels[i];
+    const started = Date.now();
+    const config: any = { abortSignal: signal, maxOutputTokens: 12_288 };
     try {
-      const config: any = { abortSignal: signal, maxOutputTokens: 12_288 };
       if (options.systemInstruction) {
         config.systemInstruction = options.systemInstruction;
       }
@@ -1049,6 +1053,13 @@ export async function generateContentWithFallback(
       }
       if (options.responseSchema) {
         config.responseSchema = options.responseSchema;
+        if (useBaseSchema) {
+          // Only an explicit provider schema rejection permits this narrower retry.
+          // Keep the full validator and do not synthesize missing optional regions.
+          const { visualAssessments, ...properties } = options.responseSchema.properties;
+          config.responseSchema = { ...options.responseSchema, properties };
+          config.systemInstruction = options.systemInstruction?.replace(visualInstruction, '');
+        }
       }
       if (thinkingBudget !== undefined) {
         config.thinkingConfig = { thinkingBudget };
@@ -1061,21 +1072,36 @@ export async function generateContentWithFallback(
       });
 
       signal.throwIfAborted();
-      const text = response.text;
-      if (text && text.trim().length > 0) {
-        return text.trim();
+      if (response.promptFeedback?.blockReason ||
+          ['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY'].includes(response.candidates?.[0]?.finishReason ?? '')) {
+        throw new ResponseFailure('GEMINI_SAFETY_BLOCKED');
       }
-      throw new Error(`Model ${model} returned an empty text payload.`);
-    } catch (err: any) {
-      lastError = err;
-      const status = err?.status || err?.code || 'unknown';
-      console.warn(`[${operationName}] Model ${model} failed.`);
-      signal.throwIfAborted();
-      if ([400, 401, 403].includes(Number(status))) throw err;
-      if (i < candidateModels.length - 1) {
-        console.warn(`[${operationName}] Switching to fallback model: ${candidateModels[i + 1].model}...`);
-        await new Promise((resolve) => setTimeout(resolve, 350));
-      }
+      const text = response.text?.trim();
+      if (!text) throw new ResponseFailure('GEMINI_EMPTY_RESPONSE');
+      if (analysis && i > 0) console.info(JSON.stringify({
+        operation: 'analyze-thumbnail', stage: 'gemini_response', model, attempt: i + 1,
+        schemaVersion: useBaseSchema ? 'v2-base' : 'v2', durationMs: Date.now() - started,
+      }));
+      return text;
+    } catch (err) {
+      lastError = signal.aborted ? signal.reason : err;
+      const failure = geminiFailure(lastError);
+      const canRetry = !signal.aborted && i + 1 < candidateModels.length;
+      const narrow = canRetry && analysis && failure.errorCode === 'GEMINI_SCHEMA_REJECTED' &&
+        !!options.responseSchema?.properties?.visualAssessments;
+      const retry = canRetry && ['GEMINI_MODEL_NOT_FOUND', 'GEMINI_NETWORK_ERROR',
+        'GEMINI_SERVICE_UNAVAILABLE', 'GEMINI_RATE_LIMITED', 'GEMINI_EMPTY_RESPONSE'].includes(failure.errorCode);
+      console.warn(JSON.stringify({
+        operation: analysis ? 'analyze-thumbnail' : 'generate-thumbnail-concept',
+        stage: err instanceof ResponseFailure ? 'gemini_response' : 'gemini_request',
+        model, attempt: i + 1, ...failure, durationMs: Date.now() - started,
+        schemaVersion: analysis ? (useBaseSchema ? 'v2-base' : 'v2') : 'concept',
+        schemaBytes: config.responseSchema ? Buffer.byteLength(JSON.stringify(config.responseSchema)) : undefined,
+        fallback: narrow ? 'base_schema' : retry ? 'next_model' : 'none',
+      }));
+      if (!narrow && !retry) throw lastError;
+      useBaseSchema = narrow;
+      if (retry) await new Promise(resolve => setTimeout(resolve, 350));
     }
   }
 
@@ -1093,8 +1119,9 @@ export function parseAnalyzeModelResponse(resultText: string, schema?: Parameter
       throw new Error('Invalid model response');
     }
     return { ok: true as const, data };
-  } catch {
-    console.error('Rejected invalid model response in analyze-thumbnail.');
+  } catch (err) {
+    console.error(JSON.stringify({ operation: 'analyze-thumbnail', stage: 'response_validation',
+      errorCode: err instanceof SyntaxError ? 'GEMINI_INVALID_JSON' : 'GEMINI_RESPONSE_VALIDATION_FAILED' }));
     return {
       ok: false as const,
       body: {
@@ -1203,7 +1230,7 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     if (rawImage && !parsedImage) {
       return res.status(400).json({
         success: false,
-        error: 'Invalid thumbnail image. Please upload a valid JPEG, PNG, or WEBP file.',
+        code: 'invalid_image', error: 'Invalid thumbnail image. Please upload a valid JPEG, PNG, or WEBP file.',
       });
     }
 
@@ -1938,6 +1965,8 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     parsedData.reportVersion = 2;
     parsedData.visualAssessments = parsedImage ? readVisualAssessments(parsedData.visualAssessments, parsedData.structuredExtraction) : [];
     if (!hasAnalysisObservation(parsedData)) {
+      console.error(JSON.stringify({ operation: 'analyze-thumbnail', stage: 'insufficient_observations',
+        errorCode: 'GEMINI_RESPONSE_VALIDATION_FAILED' }));
       return res.status(502).json({ success: false, code: 'insufficient_observations',
         error: 'The model returned too little evidence to assess this thumbnail. Please try again.' });
     }
@@ -2259,19 +2288,34 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     });
   } catch (error: any) {
     if (error instanceof FallbackQuotaError) return rejectQuota(req, res, error.reservation, error.limit);
-    console.error('Thumbnail analysis request failed.');
+    const { errorCode } = geminiFailure(error);
     const fail = (status: number, code: string, message: string) =>
       res.status(status).json({ success: false, code, error: message });
-    if (error?.name === 'AbortError' || error?.name === 'TimeoutError' || error?.status === 504) {
+    if (errorCode === 'GEMINI_TIMEOUT') {
       return fail(504, 'model_timeout', 'AI request timed out. Please try again.');
     }
     if (!process.env.GEMINI_API_KEY?.trim()) {
       return fail(500, 'ai_configuration', 'Server Configuration Error: AI service unavailable.');
     }
-    const status = Number(error?.status ?? error?.code);
-    if (status === 401 || status === 403) return fail(502, 'model_auth', 'AI service access is unavailable.');
-    if (status === 429) return fail(503, 'provider_quota', 'AI service capacity reached. Please try again later.');
-    if (status >= 500) return fail(503, 'model_unavailable', 'AI service temporarily unavailable. Please try again later.');
+    switch (errorCode) {
+      case 'GEMINI_SCHEMA_REJECTED':
+      case 'GEMINI_INVALID_ARGUMENT':
+      case 'GEMINI_MODEL_NOT_FOUND':
+        return fail(502, 'model_request', 'AI analysis configuration is unavailable.');
+      case 'GEMINI_AUTH_FAILED':
+      case 'GEMINI_PERMISSION_DENIED':
+        return fail(502, 'model_auth', 'AI service access is unavailable.');
+      case 'GEMINI_RATE_LIMITED':
+        return fail(503, 'provider_quota', 'AI service capacity reached. Please try again later.');
+      case 'GEMINI_NETWORK_ERROR':
+      case 'GEMINI_SERVICE_UNAVAILABLE':
+        return fail(503, 'model_unavailable', 'AI service temporarily unavailable. Please try again later.');
+      case 'GEMINI_EMPTY_RESPONSE':
+        return fail(502, 'model_empty', 'AI returned no analysis. Please try again.');
+      case 'GEMINI_SAFETY_BLOCKED':
+        return fail(422, 'model_blocked', 'This content could not be analyzed. Try another image or title.');
+    }
+    console.error('Thumbnail analysis request failed.');
     return fail(500, 'analysis_failed', 'Thumbnail analysis failed. Please try again.');
   }
 }

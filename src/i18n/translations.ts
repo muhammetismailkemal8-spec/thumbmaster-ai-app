@@ -1,4 +1,10 @@
 export const englishTranslations = {
+  analysisPreviewLimit: 'Preview attempt limit reached. Try again after midnight UTC.',
+  analysisConfigError: 'AI analysis could not start. The service configuration needs attention.',
+  analysisInvalidImage: 'Choose a valid JPEG, PNG or WebP thumbnail.',
+  analysisBlocked: 'This content could not be analyzed. Try another image or title.',
+  analysisEmpty: 'The AI returned no analysis. Please try again.',
+  analysisServerError: 'An unexpected server error interrupted the analysis. Please try again.',
   // Navigation & Header
   appTitle: 'ThumbMaster AI',
   appBadge: 'YouTube Thumbnail Lab',

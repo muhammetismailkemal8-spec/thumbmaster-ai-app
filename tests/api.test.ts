@@ -962,7 +962,9 @@ test('analysis returns 502 for malformed JSON and logs only a fixed message', as
     error: 'Bad Gateway: Received invalid response structure from AI model. Please retry.',
   });
   assert.equal(log.mock.calls.length, 1);
-  assert.deepEqual(log.mock.calls[0].arguments, ['Rejected invalid model response in analyze-thumbnail.']);
+  assert.deepEqual(JSON.parse(String(log.mock.calls[0].arguments[0])), {
+    operation: 'analyze-thumbnail', stage: 'response_validation', errorCode: 'GEMINI_INVALID_JSON',
+  });
 });
 
 const numericContradiction = {
@@ -1893,7 +1895,8 @@ test('quota reservation is bounded and visible before the first upstream operati
   await handleAnalyzeThumbnailRequest({
     method: 'POST', ip, body: { videoTitle: 'Synthetic test input', videoTopic: 'Fixture' },
   }, res);
-  assert.equal(res.statusCode, 500);
+  assert.equal(res.statusCode, 502);
+  assert.equal((res.body as any).code, 'model_request');
   assert.equal(upstream.mock.calls.length, 1);
   assert.doesNotMatch(JSON.stringify([res.body, ...log.mock.calls.map(call => call.arguments)]), /SYNTHETIC_UPSTREAM_MESSAGE/);
 });
@@ -2979,4 +2982,167 @@ test('v2 scores zero without imputing missing or inapplicable data', async t => 
     assert.equal(result.body.data.ctrGrade,undefined);
     assert.equal(result.body.data.visualAssessments[0].status,status);
   }
+});
+
+// Keep the real SDK request builder, error parsing and retry settings in the loop.
+function analysisTransport(t: TestContext, reply: (attempt: number) => Response) {
+  const previous = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'local-mock-only';
+  t.after(() => {
+    if (previous === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previous;
+  });
+  const requests: any[] = [];
+  const logs: string[] = [];
+  for (const level of ['warn', 'error', 'log'] as const) {
+    t.mock.method(console, level, (...args) => logs.push(JSON.stringify(args)));
+  }
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return reply(requests.length);
+  });
+  async function submit() {
+    const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+    const res = createResponse();
+    await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '2001:db8:2::' + (++fixtureAddress).toString(16),
+      body: { videoTitle: '7 AI Tools That Save You Hours', videoTopic: 'Synthetic comparison',
+        imageBase64: 'data:image/png;base64,' + fixturePng } }, res);
+    assert.doesNotMatch(logs.join(''), /PRIVATE_SIGNAL|local-mock-only|7 AI Tools|Synthetic comparison|iVBOR/);
+    assert.doesNotMatch(JSON.stringify(res.body), /PRIVATE_SIGNAL|local-mock-only/);
+    return res;
+  }
+  return { submit, requests, logs };
+}
+
+function providerError(status: number, reason = 'Invalid input') {
+  return Response.json({ error: { code: status, message: reason + ' PRIVATE_SIGNAL' } }, { status });
+}
+
+function candidate(text: string) {
+  return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+}
+
+for (const [status, code, http, calls] of [
+  [400, 'INVALID_ARGUMENT', 502, 1], [401, 'AUTH_FAILED', 502, 1],
+  [403, 'PERMISSION_DENIED', 502, 1], [404, 'MODEL_NOT_FOUND', 502, 2],
+  [429, 'RATE_LIMITED', 503, 2], [500, 'SERVICE_UNAVAILABLE', 503, 2],
+  [503, 'SERVICE_UNAVAILABLE', 503, 2],
+] as const) {
+  test('SDK HTTP ' + status + ' is classified safely and respects the attempt budget', async t => {
+    const { submit, requests, logs } = analysisTransport(t, () => providerError(status));
+    assert.equal((await submit()).statusCode, http);
+    assert.equal(requests.length, calls);
+    assert.match(logs.join(''), new RegExp('GEMINI_' + code));
+    assert.doesNotMatch(logs.join(''), /SCHEMA_REJECTED/);
+    assert.ok(requests.every(r => r.generationConfig.responseSchema.properties.visualAssessments));
+  });
+}
+
+test('explicit schema rejection retries only the base contract and retains grounded V2 QA', async t => {
+  const { submit, requests, logs } = analysisTransport(t, attempt => attempt === 1
+    ? providerError(400, 'The specified schema produces a constraint that has too many states for serving.')
+    : candidate(JSON.stringify({
+        structuredExtraction: { ocrText: ['5 TOOLS'], numbersAndQuantities: {
+          titleNumbers: ['7'], thumbnailNumbers: ['5'], hasConflict: true,
+        } },
+        contradictions: [{ ...numericContradiction, titleValue: '7', thumbnailValue: '5',
+          description: 'Different tool counts', thumbnailRegion: { ...modelThumbnailRegion, visibleValue: '5' } }],
+      })));
+  const res = await submit();
+  assert.equal(res.statusCode, 200);
+  assert.equal(requests.length, 2);
+  assert.match(logs.join(''), /GEMINI_SCHEMA_REJECTED/);
+  const [first, second] = requests.map(r => r.generationConfig);
+  for (const config of [first, second]) {
+    assert.equal(config.maxOutputTokens, 12288);
+    assert.equal(config.responseMimeType, 'application/json');
+    assert.equal(config.responseJsonSchema, undefined);
+  }
+  function check(node: any) {
+    if (node.type === 'OBJECT') {
+      assert.ok(Object.keys(node.properties).length);
+      for (const key of node.required ?? []) assert.ok(Object.hasOwn(node.properties, key));
+      Object.values(node.properties).forEach(check);
+    } else if (node.type === 'ARRAY') check(node.items);
+    if (node.enum) assert.ok(node.enum.every((v: unknown) => typeof v === 'string'));
+  }
+  check(first.responseSchema);
+  const { visualAssessments, ...properties } = first.responseSchema.properties;
+  assert.equal(visualAssessments.items.properties.boxes.items.properties.box_2d.items.type, 'NUMBER');
+  assert.deepEqual(second.responseSchema, { ...first.responseSchema, properties });
+  assert.doesNotMatch(JSON.stringify(requests[1].systemInstruction), /visualAssessments/);
+  const data = (res.body as any).data;
+  assert.deepEqual(data.visualAssessments, []);
+  assert.equal(data.qaFindings[0].severity, 'critical');
+  const { getQaRevisionItems } = await import('../src/utils/qa-revisions.js');
+  const [edit] = getQaRevisionItems(data.qaFindings);
+  assert.deepEqual([edit.thumbnailValue, edit.titleValue], ['5', '7']);
+});
+
+test('rejected fallback schema never triggers a third attempt', async t => {
+  const { submit, requests } = analysisTransport(t, () => providerError(400, 'Invalid value at generation_config.response_schema'));
+  assert.equal((await submit()).statusCode, 502);
+  assert.equal(requests.length, 2);
+});
+
+for (const [code, http, calls, reply] of [
+  ['TIMEOUT', 504, 1, () => { throw new DOMException('PRIVATE_SIGNAL', 'TimeoutError'); }],
+  ['NETWORK_ERROR', 503, 2, () => { throw new TypeError('fetch failed'); }],
+  ['EMPTY_RESPONSE', 502, 2, () => candidate('')],
+  ['SAFETY_BLOCKED', 422, 1, () => Response.json({promptFeedback:{blockReason:'SAFETY'}})],
+  ['SAFETY_BLOCKED', 422, 1, () => Response.json({candidates:[{finishReason:'SAFETY'}]})],
+  ['INVALID_JSON', 502, 1, () => candidate('{PRIVATE_SIGNAL')],
+  ['RESPONSE_VALIDATION_FAILED', 502, 1, () => candidate('{}')],
+  ['UNKNOWN_ERROR', 500, 1, () => { throw new Error('PRIVATE_SIGNAL'); }],
+] as const) {
+  test('SDK response handling ' + code + ' with bounded retries and redacted logs', async t => {
+    const { submit, requests, logs } = analysisTransport(t, reply);
+    assert.equal((await submit()).statusCode, http);
+    assert.equal(requests.length, calls);
+    assert.match(logs.join(''), new RegExp('GEMINI_' + code));
+  });
+}
+
+test('V2 SDK keeps grounded regions only and preserves the analysis with invalid box coordinates', async t => {
+  const { submit, requests } = analysisTransport(t, () => candidate(JSON.stringify({
+    structuredExtraction: { visibleObjects: ['Laptop'] },
+    visualAssessments: [{ category: 'attention', confidence: 'high', status: 'evaluated',
+      evidence: 'Laptop', explanation: 'Bright laptop', boxes: [
+        { evidence: 'Laptop', box_2d: [10, 50, 500, 600] },
+        { evidence: 'Laptop', box_2d: [10, 50, 500, 1100] },
+      ] }],
+  })));
+  const res = await submit();
+  assert.equal(res.statusCode, 200);
+  assert.equal(requests.length, 1);
+  assert.equal((res.body as any).data.visualAssessments[0].regions.length, 1);
+});
+
+test('structured provider key rejection is not retried as a schema problem', async t => {
+  const { submit, requests, logs } = analysisTransport(t, () => Response.json({
+    error: { code: 400, details: [{ reason: 'API_KEY_INVALID' }], message: 'PRIVATE_SIGNAL' },
+  }, { status: 400 }));
+  assert.equal(((await submit()).body as any).code, 'model_auth');
+  assert.equal(requests.length, 1);
+  assert.match(logs.join(''), /GEMINI_AUTH_FAILED/);
+});
+
+test('field violation selects the base schema but a failed reservation prevents a second HTTP call', async t => {
+  const { generateContentWithFallback, getGenAIClient } = await import('../api/_lib.js');
+  const { requests, logs } = analysisTransport(t, () => Response.json({
+    error: { code: 400, details: [{ fieldViolations: [
+      { field: 'generation_config.response_schema.properties', description: 'PRIVATE_SIGNAL' },
+    ] }] },
+  }, { status: 400 }));
+  let reservations = 0;
+  const denied = new Error('quota exhausted');
+  await assert.rejects(generateContentWithFallback(getGenAIClient(), {
+    contents: 'Synthetic comparison',
+    responseSchema: { type: 'OBJECT', properties: { visualAssessments: { type: 'STRING' } } },
+    reserveFallback: async () => { reservations++; throw denied; },
+  }, 'analyze-thumbnail'), err => err === denied);
+  assert.equal(reservations, 1);
+  assert.equal(requests.length, 1);
+  assert.match(logs.join(''), /GEMINI_SCHEMA_REJECTED/);
+  assert.doesNotMatch(logs.join(''), /PRIVATE_SIGNAL/);
 });
