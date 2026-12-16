@@ -3171,3 +3171,23 @@ test('flat Gemini regions bind by category and evidence without exposing raw coo
   assert.equal(Object.hasOwn(data, 'visualRegions'), false);
   assert.deepEqual(data.visualAssessments.map((row: any) => row.regions.map((box: any) => box.x)), [[0.2], [0.8]]);
 });
+
+test('compact Gemini request keeps V2 evidence and UI fields without duplicate psychology ratings', async t => {
+  const { submit, requests } = analysisTransport(t, () => candidate(JSON.stringify({
+    structuredExtraction: { visibleObjects: ['Laptop'] },
+    perceptionAnalysis: { estimatedVisualFlow: ['Laptop'], figureGroundSalience: 'Bright screen' },
+  })));
+  const res = await submit();
+  assert.equal(res.statusCode, 200);
+  const schema = requests[0].generationConfig.responseSchema;
+  const fields = schema.properties;
+  assert.ok(Buffer.byteLength(JSON.stringify(schema)) < 18998);
+  assert.ok(fields.visualRegions && fields.visualAssessments && fields.viewerInstinct);
+  assert.ok(fields.structuredExtraction && fields.contradictions && fields.revisionPlan && fields.abTestDetails);
+  const perception = fields.perceptionAnalysis;
+  assert.deepEqual(Object.keys(perception.properties).sort(), [
+    'cognitiveLoadVerdict', 'estimatedVisualFlow', 'figureGroundSalience', 'immediateGlanceImpression',
+  ]);
+  assert.deepEqual((res.body as any).data.perceptionAnalysis.visualScanpath, ['Laptop']);
+  assert.deepEqual((res.body as any).data.perceptionAnalysis.evolutionaryTriggers, []);
+});

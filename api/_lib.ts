@@ -1080,7 +1080,7 @@ export async function generateContentWithFallback(
       if (!text) throw new ResponseFailure('GEMINI_EMPTY_RESPONSE');
       if (analysis && i > 0) console.info(JSON.stringify({
         operation: 'analyze-thumbnail', stage: 'gemini_response', model, attempt: i + 1,
-        schemaVersion: useBaseSchema ? 'v2-base' : 'v2-flat', durationMs: Date.now() - started,
+        schemaVersion: useBaseSchema ? 'v2-compact-base' : 'v2-compact', durationMs: Date.now() - started,
       }));
       return text;
     } catch (err) {
@@ -1095,7 +1095,7 @@ export async function generateContentWithFallback(
         operation: analysis ? 'analyze-thumbnail' : 'generate-thumbnail-concept',
         stage: err instanceof ResponseFailure ? 'gemini_response' : 'gemini_request',
         model, attempt: i + 1, ...failure, durationMs: Date.now() - started,
-        schemaVersion: analysis ? (useBaseSchema ? 'v2-base' : 'v2-flat') : 'concept',
+        schemaVersion: analysis ? (useBaseSchema ? 'v2-compact-base' : 'v2-compact') : 'concept',
         schemaBytes: config.responseSchema ? Buffer.byteLength(JSON.stringify(config.responseSchema)) : undefined,
         fallback: narrow ? 'base_schema' : retry ? 'next_model' : 'none',
       }));
@@ -1363,60 +1363,9 @@ Score strictly using these 5 heuristic categories:
 - Each improvement must state: Observation, Suggested Action, Reason, and Tradeoff/Uncertainty.
 - Keep the main summary concise (1-2 clear paragraphs).
 
-8. ANALYSIS-DRIVEN YOUTUBE THUMBNAIL IMAGE PROMPT ENGINE ('aiImagePrompt'):
-Generate a polished, production-grade text-to-image prompt ('aiImagePrompt') for a high-CTR YouTube thumbnail (16:9 aspect ratio). It must be directly usable in external AI image generators without further editing.
+8. Keep the optional aiImagePrompt concise. Describe one 16:9 YouTube thumbnail, its focal subject, crop, lighting, background and mobile hierarchy. Preserve identity and factual context. Use at most one short quoted phrase in the title language only if necessary. Avoid unsupported claims, invented elements and poster styling.
 
-CRITICAL DIRECTIVE 1: THIS IS A YOUTUBE THUMBNAIL, NEVER A MOVIE POSTER!
-- Do NOT turn this into a movie poster, film still, or distant landscape!
-- AVOID movie poster tropes: NO distant landscape vistas where the subject is tiny, NO dark moody shadows that obscure details on mobile screens, NO subtle artsy atmospheric fog, NO movie poster typography or cinematic billing credits.
-- ENFORCE YouTube thumbnail mechanics:
-  1. Instant 1-second comprehension on 150px mobile phone screens.
-  2. In-your-face focal dominance: primary subject/creator commands 45% to 55% of the frame with high emotional intensity.
-  3. Exaggerated, authentic facial emotion (shock, exhaustion, disbelief, intense focus).
-  4. Punchy directional lighting with high-contrast rim lighting that pops the subject off the background.
-  5. Maximum 2-3 visual elements total: 1 dominant focal point + 1-2 clear storytelling threats/props.
-
-CRITICAL DIRECTIVE 2: DIRECTLY SOLVE THE WEAKNESSES AND APPLY THE IMPROVEMENTS IDENTIFIED IN YOUR ANALYSIS!
-- The prompt MUST NOT be an isolated description or work as a detached separate concept; it must directly operate based on the cover analysis.
-- It must be the DIRECT VISUAL SOLUTION that executes the fixes for the weaknesses and criticisms you identify in your analysis:
-  - If analysis criticized weak contrast: inject powerful rim lighting and bold figure-ground luminance separation.
-  - If analysis criticized clutter or competing elements: ruthlessly simplify the scene to the primary subject and max 1-2 key threats.
-  - If analysis criticized weak focal scale or small face: zoom in to a tight medium close-up with the subject commanding 45-55% of the frame.
-  - If analysis criticized artificial collage lines: seamlessly blend the contrasting environments with realistic, organic terrain transitions.
-  - If analysis criticized lack of emotional intensity: amplify the facial distress, mud/frost details, and wide-eyed survival shock.
-- Preserve the creator's recognizable identity, clothing cues, the core scenario, and signature environments/creatures (e.g. snow, desert, jungle, scorpion, snake).
-- DO NOT invent an unrelated new story or different hazards (no random volcanoes, gas masks, space suits, or hospital monitors).
-
-MANDATORY INTELLIGENT REASONING PIPELINE (execute internally before writing the prompt):
-1. Understand the Video Promise:
-   - Identify what the viewer is promised, the core subject, action, stakes, source of curiosity, and emotional tone.
-   - Determine what must remain factually consistent and what should be shown vs deliberately left unanswered (curiosity gap).
-2. Classify the Content Pattern:
-   - Infer the appropriate content pattern: extreme challenge, survival, experiment, transformation/before-and-after, comparison, tutorial, product review, documentary, mystery, reaction, gaming, story, news/commentary, list/ranking.
-   - Choose a composition strategy tailored to that specific category rather than forcing a generic template.
-3. Analyze the Reference Thumbnail Intelligently:
-   - Identify the main person or object, recognizable identity cues, facial expression, composition, camera angle, scale, and background complexity.
-   - Preserve useful elements and deliberately correct weaknesses (e.g. bring distant subjects closer, eliminate clutter, strengthen contrast).
-4. Design One Strong Thumbnail Concept:
-   - One dominant focal point with clear frame presence (occupying 40-50% of the frame).
-   - One immediately understandable action, conflict, contrast, or situation.
-   - Approximately 2 to 4 major visual elements total to avoid clutter.
-   - Understandable in 1 second at mobile feed scale, with clear foreground/background separation and strong silhouette contrast.
-   - Creates a curiosity gap that complements the title without giving everything away.
-5. Make Composition Decisions Explicitly:
-   - Specify camera angle, shot distance (prefer close-up, medium close-up, top-down, or dynamic angle; avoid distant panoramic scenery unless scale is the story), crop, subject position (centered, left-weighted, right-weighted, symmetrical, split-screen, top-down, POV), subject scale in frame, gaze/movement direction, supporting object placement, lighting direction, and depth separation.
-   - Do NOT default to a centered person for every video; select the layout that best serves the specific category and concept.
-6. Preserve Identity and Factual Consistency:
-   - When the uploaded thumbnail has a creator or recognizable person, explicitly instruct: "Preserve the exact recognizable identity, facial structure, hairstyle, age range, skin tone, and key clothing cues of the person from the uploaded reference image". Never replace them with a generic AI face. If identity is uncertain, specify "the same person from the uploaded reference image".
-   - Keep numbers, brands, product models, comparisons, and locations consistent with the title and reference image. Do not invent unverified celebrities, products, or events.
-7. Handle Thumbnail Text Intelligently:
-   - Do not automatically add text. Use text only if it adds vital punch that visual elements alone cannot convey.
-   - If useful: maximum ONE short phrase (2 to 4 words), in the language of the video title, in exact quotation marks, specifying no other text or watermarks.
-   - If text is unnecessary, explicitly state "no text, clean visual only".
-8. Avoid Generic AI Aesthetics and Buzzwords:
-   - Do NOT depend on empty buzzwords like "8K", "masterpiece", "ultra-detailed", "cinematic", "epic", "hyper-realistic", "vibrant colors", or "professional photography".
-   - Prefer concrete instructions about composition, hierarchy, crop, emotion, scale, contrast, lighting, realism, and mobile readability.
-   - Explicitly avoid: generic AI-glossy skin, excessive sharpness everywhere, random dramatic particles, unnecessary lens flares, overcrowded scenes, malformed anatomy, duplicated objects, fake or unreadable text, movie-poster layouts, distant subjects, and decorative clutter.
+Keep each explanation to one short sentence. Use empty lists for unsupported edits. Do not repeat visual observations as separate psychological scores.
 
 REQUIRED ACTIONABLE DESIGN REVISION PLAN (revisionPlan):
 Include only necessary, evidence-backed edits in revisionPlan. Leave unsupported lists empty.
@@ -1958,7 +1907,26 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
           ],
         },
     };
-    const resultText = await generateContentWithFallback(ai, analysisOptions, 'analyze-thumbnail');
+    // Validate the full legacy contract on receipt, but don't ask Gemini for
+    // duplicate scores, trigger ratings or a second set of design suggestions.
+    const schema = analysisOptions.responseSchema;
+    const perception = schema.properties.perceptionAnalysis;
+    const fieldsForVisualPanel = ['immediateGlanceImpression', 'cognitiveLoadVerdict',
+      'figureGroundSalience', 'estimatedVisualFlow'];
+    const requestSchema = {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        perceptionAnalysis: {
+          type: Type.OBJECT,
+          properties: Object.fromEntries(fieldsForVisualPanel.map(key => [key, perception.properties[key]])),
+          required: fieldsForVisualPanel,
+        },
+      },
+    };
+    const resultText = await generateContentWithFallback(ai, {
+      ...analysisOptions, responseSchema: requestSchema,
+    }, 'analyze-thumbnail');
 
     const parsed = parseAnalyzeModelResponse(resultText, analysisOptions.responseSchema);
     if (parsed.ok === false) return res.status(502).json(parsed.body);
@@ -2167,6 +2135,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
       }
       pa.actionableNeuroHacks = pa.prioritizedDesignSuggestions;
 
+      pa.evolutionaryTriggers ??= [];
       if (Array.isArray(pa.evolutionaryTriggers)) {
         pa.evolutionaryTriggers.forEach((trg: any) => {
           if (trg) {
