@@ -1,5 +1,5 @@
 import { geminiFailure, ResponseFailure } from './_gemini-errors.js';
-import { readVisualAssessments, visualInstruction, visualSchema } from './_visual-assessments.js';
+import { readVisualAssessments, visualInstruction, visualRegionSchema, visualSchema } from './_visual-assessments.js';
 import { compatibleQuantityContext, mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
 import { matchesImageContainer } from './_image-structure.js';
@@ -1056,7 +1056,7 @@ export async function generateContentWithFallback(
         if (useBaseSchema) {
           // Only an explicit provider schema rejection permits this narrower retry.
           // Keep the full validator and do not synthesize missing optional regions.
-          const { visualAssessments, ...properties } = options.responseSchema.properties;
+          const { visualAssessments, visualRegions, ...properties } = options.responseSchema.properties;
           config.responseSchema = { ...options.responseSchema, properties };
           config.systemInstruction = options.systemInstruction?.replace(visualInstruction, '');
         }
@@ -1080,7 +1080,7 @@ export async function generateContentWithFallback(
       if (!text) throw new ResponseFailure('GEMINI_EMPTY_RESPONSE');
       if (analysis && i > 0) console.info(JSON.stringify({
         operation: 'analyze-thumbnail', stage: 'gemini_response', model, attempt: i + 1,
-        schemaVersion: useBaseSchema ? 'v2-base' : 'v2', durationMs: Date.now() - started,
+        schemaVersion: useBaseSchema ? 'v2-base' : 'v2-flat', durationMs: Date.now() - started,
       }));
       return text;
     } catch (err) {
@@ -1095,7 +1095,7 @@ export async function generateContentWithFallback(
         operation: analysis ? 'analyze-thumbnail' : 'generate-thumbnail-concept',
         stage: err instanceof ResponseFailure ? 'gemini_response' : 'gemini_request',
         model, attempt: i + 1, ...failure, durationMs: Date.now() - started,
-        schemaVersion: analysis ? (useBaseSchema ? 'v2-base' : 'v2') : 'concept',
+        schemaVersion: analysis ? (useBaseSchema ? 'v2-base' : 'v2-flat') : 'concept',
         schemaBytes: config.responseSchema ? Buffer.byteLength(JSON.stringify(config.responseSchema)) : undefined,
         fallback: narrow ? 'base_schema' : retry ? 'next_model' : 'none',
       }));
@@ -1489,6 +1489,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
           type: Type.OBJECT,
           properties: {
             visualAssessments: visualSchema,
+            visualRegions: visualRegionSchema,
             structuredExtraction: {
               type: Type.OBJECT,
               description: 'Extracted entity structure and title-thumbnail comparison',
@@ -1963,7 +1964,10 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     if (parsed.ok === false) return res.status(502).json(parsed.body);
     const parsedData = parsed.data;
     parsedData.reportVersion = 2;
-    parsedData.visualAssessments = parsedImage ? readVisualAssessments(parsedData.visualAssessments, parsedData.structuredExtraction) : [];
+    parsedData.visualAssessments = parsedImage ? readVisualAssessments(
+      parsedData.visualAssessments, parsedData.structuredExtraction, parsedData.visualRegions,
+    ) : [];
+    delete parsedData.visualRegions;
     if (!hasAnalysisObservation(parsedData)) {
       console.error(JSON.stringify({ operation: 'analyze-thumbnail', stage: 'insufficient_observations',
         errorCode: 'GEMINI_RESPONSE_VALIDATION_FAILED' }));

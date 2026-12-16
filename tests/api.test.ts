@@ -3067,8 +3067,10 @@ test('explicit schema rejection retries only the base contract and retains groun
     if (node.enum) assert.ok(node.enum.every((v: unknown) => typeof v === 'string'));
   }
   check(first.responseSchema);
-  const { visualAssessments, ...properties } = first.responseSchema.properties;
-  assert.equal(visualAssessments.items.properties.boxes.items.properties.box_2d.items.type, 'NUMBER');
+  const { visualAssessments, visualRegions, ...properties } = first.responseSchema.properties;
+  assert.equal(visualAssessments.items.properties.boxes, undefined);
+  assert.equal(visualRegions.items.properties.box_2d.items.type, 'NUMBER');
+  assert.equal(visualRegions.items.required.includes('category'), true);
   assert.deepEqual(second.responseSchema, { ...first.responseSchema, properties });
   assert.doesNotMatch(JSON.stringify(requests[1].systemInstruction), /visualAssessments/);
   const data = (res.body as any).data;
@@ -3145,4 +3147,27 @@ test('field violation selects the base schema but a failed reservation prevents 
   assert.equal(requests.length, 1);
   assert.match(logs.join(''), /GEMINI_SCHEMA_REJECTED/);
   assert.doesNotMatch(logs.join(''), /PRIVATE_SIGNAL/);
+});
+
+test('flat Gemini regions bind by category and evidence without exposing raw coordinates', async t => {
+  const { submit, requests } = analysisTransport(t, () => candidate(JSON.stringify({
+    structuredExtraction: { visibleObjects: ['Laptop'], ocrText: ['5 TOOLS'] },
+    visualAssessments: [
+      { category: 'attention', confidence: 'high', status: 'evaluated', evidence: 'Laptop' },
+      { category: 'readability', confidence: 'high', status: 'evaluated', evidence: '5 TOOLS' },
+    ],
+    visualRegions: [
+      { category: 'readability', evidence: '5 TOOLS', box_2d: [10, 800, 200, 950] },
+      { category: 'attention', evidence: 'Ghost', box_2d: [20, 100, 210, 500] },
+      { category: 'attention', evidence: 'Laptop', box_2d: [20, 200, 410, 500] },
+      { category: 'readability', evidence: '5 TOOLS', box_2d: 'invalid' },
+      { category: 'unknown', evidence: 'Laptop', box_2d: [20, 400, 410, 500] },
+    ],
+  })));
+  const res = await submit();
+  assert.equal(res.statusCode, 200);
+  assert.equal(requests.length, 1);
+  const data = (res.body as any).data;
+  assert.equal(Object.hasOwn(data, 'visualRegions'), false);
+  assert.deepEqual(data.visualAssessments.map((row: any) => row.regions.map((box: any) => box.x)), [[0.2], [0.8]]);
 });

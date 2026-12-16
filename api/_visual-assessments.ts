@@ -3,26 +3,31 @@ import { VISUAL_KEYS, VISUAL_LIMITS as limits, type VisualAssessment } from '../
 import { fromGeminiBox } from '../src/utils/qa-regions.js';
 
 export const visualInstruction = `
-In visualAssessments give one independent row per applicable category. Quote one exact visibleObjects or ocrText entry as evidence. Use at most ${limits.description} characters of explanation per category. Do not invent faces or expressions. If uncertain, omit score and boxes. Never give a numeric contrast ratio or claim eye tracking.
+In visualAssessments give one independent row per applicable category. Quote one exact visibleObjects or ocrText entry as evidence. Use at most ${limits.description} characters of explanation per category. Do not invent faces or expressions. If uncertain, omit score and regions. Never give a numeric contrast ratio or claim eye tracking.
 attention: dominant subject or text, color separation and layout. readability: visible text legibility at small size, mark difficult or no_text when appropriate. visualFocus: subject separation and hierarchy. clutter: competing details, crowding and negative space (higher means cleaner). emotionalImpact: emotional storytelling for this niche, independent of curiosity, faces optional. titleMatch: promise vs observed evidence. Only score clutter and emotionalImpact independently (0–100); use existing root scores for other categories. Only when needed, suggest one specific action for readability, visualFocus or clutter.
-Optional boxes: at most ${limits.regions} total. For each, quote exact visible evidence (max ${limits.evidence} characters) and return box_2d [ymin,xmin,ymax,xmax] scaled 0–1000 on the full supplied JPEG. Omit uncertain locations. Never mark an abstract claim. Limit all edits to ${limits.actions}. Compare numbers only within the same semantic role and units. Do not equate years, multipliers, versions and item counts.`;
+Optional top-level visualRegions (separate from visualAssessments): at most ${limits.regions} total. For each, include the exact matching assessment category and quote exact visible evidence (max ${limits.evidence} characters) and return box_2d [ymin,xmin,ymax,xmax] scaled 0–1000 on the full supplied JPEG. Omit uncertain locations. Never mark an abstract claim. Limit all edits to ${limits.actions}. Compare numbers only within the same semantic role and units. Do not equate years, multipliers, versions and item counts.`;
 
 const str = { type: Type.STRING };
 export const visualSchema = {
-  type: Type.ARRAY, maxItems: String(VISUAL_KEYS.length),
+  type: Type.ARRAY,
   items: { type: Type.OBJECT, properties: {
     category: { ...str, enum: [...VISUAL_KEYS] },
     status: { ...str, enum: ['evaluated','no_text','difficult','not_applicable','insufficient'] },
     confidence: { ...str, enum: ['low','medium','high'] },
     evidence: str, explanation: str, score: { type: Type.NUMBER }, action: str,
-    boxes: { type: Type.ARRAY, maxItems: String(limits.regions), items: {
-      type: Type.OBJECT, properties: { evidence: str, box_2d: { type: Type.ARRAY, items: { type: Type.NUMBER } } },
-      required: ['evidence','box_2d'],
-    } },
   }, required: ['category','status','confidence'] },
 };
 
-export function readVisualAssessments(rows: unknown, extraction: any): VisualAssessment[] {
+// Keep region coordinates out of the repeated assessment object. Enforce the
+// shared region limit after grounding, not a separate maximum per category.
+export const visualRegionSchema = {
+  type: Type.ARRAY,
+  items: { type: Type.OBJECT, properties: {
+    category: str, evidence: str, box_2d: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+  }, required: ['category','evidence','box_2d'] },
+};
+
+export function readVisualAssessments(rows: unknown, extraction: any, regions?: unknown): VisualAssessment[] {
   if (!Array.isArray(rows)) return [];
   const ocr = extraction?.ocrText ?? [];
   const visible = new Set([...ocr, ...(extraction?.visibleObjects ?? [])]);
@@ -54,7 +59,9 @@ export function readVisualAssessments(rows: unknown, extraction: any): VisualAss
         !/\d|\b(?:add|remove|replace|delete|ctr|guarantee|better|attractive)\b/i.test(action) &&
         /\b(enlarge|move|align|simplify|isolate|separate|dim|increase|reduce|brighten|darken)\b/i.test(action))
       result.action = action;
-    for (const box of Array.isArray(row.boxes) ? row.boxes : []) {
+    const boxes = Array.isArray(regions) ? regions.filter(box => box?.category === category)
+      : Array.isArray(row.boxes) ? row.boxes : [];
+    for (const box of boxes) {
       if (count >= limits.regions || !grounded(box?.evidence)) continue;
       const region = fromGeminiBox(box.box_2d);
       if (region) {
