@@ -1336,7 +1336,7 @@ Provide grounded, tentative analysis of viewer attention based on visible compos
 4. TRANSPARENT SCORING CRITERIA (0-100 SCALE):
 Score strictly using these 5 heuristic categories:
 1. visualImpact (20% weight): Subject separation, lighting contrast, focal dominance, and color vibrancy.
-2. readability (15% weight): Visual clarity of main elements and text legibility. IMPORTANT: If no overlay text is present, DO NOT penalize for lacking text. A text-free thumbnail is often optimal. Score 80-95 if the visual subjects are clear and unambiguous.
+2. readability (15% weight): Visual clarity of main elements and text legibility. For a text-free thumbnail, score actual subject legibility at small size without a text penalty. Mark the optional text review no_text. Do not assign a default score.
 3. curiosity (20% weight): Story intrigue, unanswered question, or emotional hook without deceptive clickbait.
 4. clarity (15% weight): Uncluttered composition, clear focal hierarchy, instant scene comprehension.
 5. titleThumbnailAlignment (30% weight): Thematic synergy and complementary storytelling (capped if direct conflict detected).
@@ -1932,8 +1932,9 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     if (parsed.ok === false) return res.status(502).json(parsed.body);
     const parsedData = parsed.data;
     parsedData.reportVersion = 2;
+    const visualRows = Array.isArray(parsedData.visualAssessments) ? parsedData.visualAssessments : [];
     parsedData.visualAssessments = parsedImage ? readVisualAssessments(
-      parsedData.visualAssessments, parsedData.structuredExtraction, parsedData.visualRegions,
+      visualRows, parsedData.structuredExtraction, parsedData.visualRegions,
     ) : [];
     delete parsedData.visualRegions;
     if (!hasAnalysisObservation(parsedData)) {
@@ -1962,9 +1963,13 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
       attention: 'visualImpact', readability: 'readability', visualFocus: 'clarity', titleMatch: 'titleThumbnailAlignment',
     };
     const missing = new Set(Object.entries(inputs).filter(([,v]) => !Number.isFinite(v)).map(([k]) => k));
+    // A rejected optional evidence quote suppresses an overlay, not a separate
+    // root score. Respect explicit abstentions and never fill a missing score.
     for (const review of parsedData.visualAssessments) {
       const field = fields[review.category];
-      if (field && ['not_applicable','insufficient'].includes(review.status)) missing.add(field);
+      const row = visualRows.find((item: any) => item?.category === review.category);
+      if (!field || review.status === 'no_text') continue;
+      if (row?.status === 'not_applicable' || row?.status === 'insufficient') missing.add(field);
     }
     parsedData.missingScores = [...missing];
     delete parsedData.defaultedScores;

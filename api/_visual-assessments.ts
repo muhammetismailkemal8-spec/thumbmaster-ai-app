@@ -42,8 +42,10 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
     results.push(result);
     if (!['medium','high'].includes(confidence) || extraction?.confidenceLevel?.toLowerCase() === 'low') continue;
     result.confidence = confidence;
-    if (status === 'not_applicable' || (category === 'readability' && status === 'no_text' && !ocr.length)) {
-      result.status = status;
+    const textAbsent = category === 'readability' && !ocr.length &&
+      (status === 'no_text' || (status === 'not_applicable' && extraction?.thumbnailTextAmount === 'none'));
+    if (status === 'not_applicable' || textAbsent) {
+      result.status = textAbsent ? 'no_text' : 'not_applicable';
       continue;
     }
     const grounded = (s: unknown) => valid(s, limits.evidence) && visible.has(s) &&

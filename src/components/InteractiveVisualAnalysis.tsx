@@ -91,9 +91,8 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
       list.findIndex(r => r.x === region.x && r.y === region.y && r.width === region.width && r.height === region.height) === i);
   const category = (key: CategoryKey, icon: CategoryConfig['icon'], score?: number): CategoryConfig => {
     const review = reviews.find(item => item.category === key);
-    const unavailable = review && !['evaluated','difficult'].includes(review.status);
     return { key, icon, label: t.visualNames[key],
-      score: unavailable || (key === 'readability' && noText) ? undefined : score ?? review?.score };
+      score: score ?? review?.score };
   };
   const categories = [
     category('attention', Eye, data.visualImpact),
@@ -311,6 +310,8 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
             {active && selectedCategory && <>
               <h3 className="text-white font-semibold">{active.label} {active.score !== undefined && <span className="float-right">{active.score}/100</span>}</h3>
               {!mobile && selectedCategory !== 'contradictions' && <p className="text-xs text-sky-300">{t.reviewStatus[status]}{assessment && <> · {t.modelConfidence} · {assessment.confidence}</>}</p>}
+              {status === 'no_text' && active.score !== undefined && <p>{t.subjectLegibility}</p>}
+              {status === 'insufficient' && active.score !== undefined && <p>{t.overlayEvidenceMissing}</p>}
               {selectedCategory === 'clutter' && <p>{t.clutterMeaning}</p>}
               {status !== 'no_text' && <p>{assessment?.explanation || feedback[selectedCategory]}</p>}
               {assessment?.evidence && <p>{t.qaEvidence} · {assessment.evidence}</p>}

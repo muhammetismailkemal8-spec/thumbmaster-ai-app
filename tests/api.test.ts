@@ -3191,3 +3191,35 @@ test('compact Gemini request keeps V2 evidence and UI fields without duplicate p
   assert.deepEqual((res.body as any).data.perceptionAnalysis.visualScanpath, ['Laptop']);
   assert.deepEqual((res.body as any).data.perceptionAnalysis.evolutionaryTriggers, []);
 });
+
+test('a rejected optional overlay cannot erase five independent model ratings', async t => {
+  const { body } = await analyzeModelReply(t, JSON.stringify({
+    visualImpact: 80, clarity: 80, readability: 80, curiosity: 80, titleThumbnailAlignment: 80,
+    structuredExtraction: { visibleObjects: ['a blue laptop'] },
+    visualAssessments: [{ category: 'attention', status: 'evaluated', confidence: 'high', evidence: 'laptop',
+      boxes: [{ evidence: 'laptop', box_2d: [20, 10, 100, 500] }] }],
+  }));
+  assert.equal(body.data.overallCtrScore, 80);
+  assert.deepEqual(body.data.missingScores, []);
+  assert.equal(body.data.visualAssessments[0].status, 'insufficient');
+  assert.deepEqual(body.data.visualAssessments[0].regions, []);
+  const markup = await renderAnalysisReport({ ...body.data, uploadedImage: '/laptop.png' });
+  assert.doesNotMatch(markup, /Insufficient assessment data|data-visual-region/);
+  assert.match(markup, /no verified visual detail/);
+});
+
+test('textless review preserves subject legibility only when the model supplied it', async t => {
+  const input = {
+    visualImpact: 80, clarity: 80, curiosity: 80, titleThumbnailAlignment: 80,
+    structuredExtraction: { visibleObjects: ['mountain'], ocrText: [], thumbnailTextAmount: 'none' },
+    visualAssessments: [{ category: 'readability', status: 'not_applicable', confidence: 'high' }],
+  };
+  const full = await analyzeModelReply(t, JSON.stringify({ ...input, readability: 60 }));
+  assert.equal(full.body.data.overallCtrScore, 77);
+  assert.equal(full.body.data.visualAssessments[0].status, 'no_text');
+  const partial = await analyzeModelReply(t, JSON.stringify(input));
+  assert.equal(partial.body.data.overallCtrScore, undefined);
+  assert.deepEqual(partial.body.data.missingScores, ['readability']);
+  const markup = await renderAnalysisReport({ ...partial.body.data, uploadedImage: '/mountain.png' });
+  assert.match(markup, /Ratings unavailable.*Readability/);
+});

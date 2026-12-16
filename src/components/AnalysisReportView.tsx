@@ -34,6 +34,12 @@ interface ReportProps {
 function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
   const { t } = useLanguage();
 
+  const missingRatings = Object.entries({
+    visualImpact: t.visualNames.attention, readability: t.visualNames.readability,
+    curiosity: t.curiosityLabel, clarity: t.visualNames.visualFocus,
+    titleThumbnailAlignment: t.visualNames.titleMatch,
+  }).filter(([key]) => Array.isArray(data.missingScores) && data.missingScores.includes(key))
+    .map(([, label]) => label);
   const heading = useRef<HTMLHeadingElement>(null);
   React.useEffect(() => { heading.current?.focus(); }, [data.id]);
   const feed = useRef<HTMLElement>(null);
@@ -171,6 +177,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
             <p className="text-xs font-semibold uppercase text-slate-400">{t.heuristicAssessment}</p>
             {!Number.isFinite(data.overallCtrScore) ? <>
               <p className="my-2 text-amber-300">{t.missingScores}</p><p className="text-xs text-slate-300">{t.scoreInfo}</p>
+              {missingRatings.length > 0 && <p className="mt-2 text-xs text-amber-200">{t.missingRatings} · {missingRatings.join(', ')}</p>}
             </> : <>
             <p className="mt-2 text-4xl font-black text-white">{Number.isFinite(data.overallCtrScore) ? data.overallCtrScore : '—'}<span className="text-sm font-normal text-slate-400">/100</span></p>
             {data.ctrGrade && <p className="mt-2 text-sm font-semibold text-emerald-300">{t.gradeLabel}: {data.ctrGrade}</p>}
