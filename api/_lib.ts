@@ -1,4 +1,5 @@
-import { mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
+import { readVisualAssessments, visualInstruction, visualSchema } from './_visual-assessments.js';
+import { compatibleQuantityContext, mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
 import { matchesImageContainer } from './_image-structure.js';
 import { hasAnalysisObservation, modelResponseFitsBudget, validModelObject } from './_model-response.js';
@@ -368,7 +369,7 @@ export function cleanAndParseJson(rawText: string): any {
   return JSON.parse(cleaned);
 }
 
-export function calculateDeterministicOverallScore(scores: {
+function weightedBase(scores: {
   visualImpact: number;
   readability: number;
   curiosity: number;
@@ -384,7 +385,11 @@ export function calculateDeterministicOverallScore(scores: {
   // Strictly calculate from displayed component scores and weights:
   // 20% visualImpact + 15% readability + 20% curiosity + 15% clarity + 30% titleThumbnailAlignment = 100%
   const sum = visual * 0.20 + read * 0.15 + cur * 0.20 + cla * 0.15 + align * 0.30;
-  return Math.max(0, Math.min(100, Math.round(sum)));
+  return Math.round(sum * 100) / 100;
+}
+
+export function calculateDeterministicOverallScore(scores: Parameters<typeof weightedBase>[0]) {
+  return Math.round(weightedBase(scores));
 }
 
 export function normalizeNumberString(input: string | number): number | null {
@@ -785,7 +790,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
 
   // Calculate weighted score strictly from displayed sub-scores:
   // 20% visualImpact + 15% readability + 20% curiosity + 15% clarity + 30% titleThumbnailAlignment
-  const rawWeightedScore = calculateDeterministicOverallScore({
+  const rawWeightedScore = weightedBase({
     visualImpact,
     readability,
     curiosity,
@@ -794,7 +799,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   });
 
   // Apply hard overall conflict cap
-  let overallScore = rawWeightedScore;
+  let overallScore = Math.round(rawWeightedScore);
   let isCapped = false;
   let appliedCap: number | null = null;
 
@@ -1450,12 +1455,13 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
 
     const analysisOptions: GenAIFallbackOptions = {
       reserveFallback: fallbackReservation(key, allowedLimit),
-        systemInstruction,
+        systemInstruction: systemInstruction + visualInstruction,
         contents: { parts },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
+            visualAssessments: visualSchema,
             structuredExtraction: {
               type: Type.OBJECT,
               description: 'Extracted entity structure and title-thumbnail comparison',
@@ -1929,6 +1935,8 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     const parsed = parseAnalyzeModelResponse(resultText, analysisOptions.responseSchema);
     if (parsed.ok === false) return res.status(502).json(parsed.body);
     const parsedData = parsed.data;
+    parsedData.reportVersion = 2;
+    parsedData.visualAssessments = parsedImage ? readVisualAssessments(parsedData.visualAssessments, parsedData.structuredExtraction) : [];
     if (!hasAnalysisObservation(parsedData)) {
       return res.status(502).json({ success: false, code: 'insufficient_observations',
         error: 'The model returned too little evidence to assess this thumbnail. Please try again.' });
@@ -1949,13 +1957,22 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     // The structured schema specifies 0–100. A small score is not evidence of a different scale.
     const inputs = { visualImpact: rawVisual, readability: rawReadability, curiosity: rawCuriosity,
       clarity: rawClarity, titleThumbnailAlignment: rawAlignment };
-    parsedData.defaultedScores = Object.entries(inputs).filter(([, value]) =>
-      !Number.isFinite(value)).map(([field]) => field);
-    const initialVisual = normalizeCategoryScore(rawVisual, 65);
-    const initialReadability = normalizeCategoryScore(rawReadability, 70);
-    const initialCuriosity = normalizeCategoryScore(rawCuriosity, 65);
-    const initialClarity = normalizeCategoryScore(rawClarity, 65);
-    const initialAlignment = normalizeCategoryScore(rawAlignment, 75);
+    const fields: Record<string, string> = {
+      attention: 'visualImpact', readability: 'readability', visualFocus: 'clarity', titleMatch: 'titleThumbnailAlignment',
+    };
+    const missing = new Set(Object.entries(inputs).filter(([,v]) => !Number.isFinite(v)).map(([k]) => k));
+    for (const review of parsedData.visualAssessments) {
+      const field = fields[review.category];
+      if (field && ['not_applicable','insufficient'].includes(review.status)) missing.add(field);
+    }
+    parsedData.missingScores = [...missing];
+    delete parsedData.defaultedScores;
+    // Internal placeholders only. Never publish a score, grade or breakdown based on them.
+    const initialVisual = normalizeCategoryScore(rawVisual, 0);
+    const initialReadability = normalizeCategoryScore(rawReadability, 0);
+    const initialCuriosity = normalizeCategoryScore(rawCuriosity, 0);
+    const initialClarity = normalizeCategoryScore(rawClarity, 0);
+    const initialAlignment = normalizeCategoryScore(rawAlignment, 0);
 
     // For current responses with explicit OCR, require independent textual support
     // before either the scoring engine or the QA adapter can act on a number.
@@ -1963,7 +1980,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     if (Array.isArray(extraction?.ocrText)) {
       const supported = (title: unknown, thumbnail: unknown) =>
         typeof title === 'string' && typeof thumbnail === 'string' &&
-        mentionsQuantity(videoTitle, title) &&
+        mentionsQuantity(videoTitle, title) && compatibleQuantityContext(videoTitle, extraction.ocrText, title, thumbnail) &&
         extraction.ocrText.some((line: string) => mentionsQuantity(line, thumbnail));
       const numbers = extraction.numbersAndQuantities;
       if (numbers?.hasConflict && !supported(numbers.titleNumbers?.join(', '), numbers.thumbnailNumbers?.join(', '))) {
@@ -2089,16 +2106,12 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
         evolutionaryTriggers: [], prioritizedDesignSuggestions: [], actionableNeuroHacks: [] };
     } else {
       const pa = parsedData.perceptionAnalysis;
-      pa.visualAttentionHeuristicScore = normalizeCategoryScore(
-        pa.visualAttentionHeuristicScore ?? pa.primitiveBrainScore,
-        65
-      );
-      pa.compositionClarityScore = normalizeCategoryScore(
-        pa.compositionClarityScore ?? pa.perceptionManagementScore,
-        65
-      );
-      pa.primitiveBrainScore = pa.visualAttentionHeuristicScore;
-      pa.perceptionManagementScore = pa.compositionClarityScore;
+      for (const [current, legacy] of [['visualAttentionHeuristicScore', 'primitiveBrainScore'],
+        ['compositionClarityScore', 'perceptionManagementScore']]) {
+        const value = pa[current] ?? pa[legacy];
+        if (Number.isFinite(value)) pa[current] = pa[legacy] = normalizeCategoryScore(value);
+        else { delete pa[current]; delete pa[legacy]; }
+      }
 
       pa.immediateGlanceImpression = sanitizeString(
         pa.immediateGlanceImpression ?? pa.first50msGistComprehension ?? '',
@@ -2123,7 +2136,8 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
       if (Array.isArray(pa.evolutionaryTriggers)) {
         pa.evolutionaryTriggers.forEach((trg: any) => {
           if (trg) {
-            trg.score = normalizeCategoryScore(trg.score, 60);
+            if (Number.isFinite(trg.score)) trg.score = normalizeCategoryScore(trg.score);
+            else delete trg.score;
             if (!trg.psychologicalContext && trg.evolutionaryMechanism) {
               trg.psychologicalContext = trg.evolutionaryMechanism;
             } else if (!trg.evolutionaryMechanism && trg.psychologicalContext) {
@@ -2160,7 +2174,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     parsedData.titleSynergyScore = titleThumbnailAlignment;
 
     // Attach mismatch warning to weaknesses if genuine mismatch and not already listed
-    if (alignmentWarning && Array.isArray(parsedData.weaknesses)) {
+    if (!missing.has('titleThumbnailAlignment') && alignmentWarning && Array.isArray(parsedData.weaknesses)) {
       const alreadyWarned = parsedData.weaknesses.some((w: string) =>
         w.toLowerCase().includes('mismatch') ||
         w.toLowerCase().includes('alignment') ||
@@ -2173,6 +2187,26 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
           `${prefix} (${titleThumbnailAlignment}/100 alignment): ${parsedData.alignmentDetails?.alignmentExplanation || 'The thumbnail imagery does not clearly reinforce the video premise.'}`
         );
       }
+    }
+
+    const aliases: Record<string, string> = {
+      visualImpact: 'visualHierarchyScore', readability: 'readabilityScore', curiosity: 'emotionScore',
+      clarity: 'focalPointScore', titleThumbnailAlignment: 'titleSynergyScore',
+    };
+    for (const field of missing) {
+      delete parsedData[field];
+      delete parsedData[aliases[field]];
+    }
+    if (missing.has('titleThumbnailAlignment')) {
+      delete parsedData.alignmentWarning;
+      delete parsedData.alignmentDetails.alignmentScore;
+      delete parsedData.alignmentDetails.verdict;
+      delete parsedData.alignmentDetails.relationshipType;
+      if (!rawAlignment) delete parsedData.alignmentDetails.alignmentExplanation;
+    }
+    if (missing.size) {
+      for (const field of ['overallCtrScore','overallAssessmentScore','rawScore','ctrGrade',
+        'scoringFormula','isCapped','appliedCap','capReason']) delete parsedData[field];
     }
 
     const adaptedQaFindings = getAnalyzeQaFindings({

@@ -299,12 +299,15 @@ export interface ViewerInstinctObservation {
 }
 
 export interface AnalysisResult {
+  visualAssessments?: VisualAssessment[];
+  reportVersion?: 2;
   id?: string;
   timestamp?: number;
-  overallCtrScore: number;
+  overallCtrScore?: number;
+  missingScores?: string[];
   defaultedScores?: string[];
   overallAssessmentScore?: number;
-  ctrGrade: string;
+  ctrGrade?: string;
   rawScore?: number;
   isCapped?: boolean;
   appliedCap?: number | null;
@@ -442,4 +445,17 @@ export interface SavedAudit {
   ctrGrade?: string;
   analysis?: AnalysisResult;
   concept?: ConceptResult;
+}
+
+export const VISUAL_LIMITS = { regions: 8, evidence: 160, description: 300, actions: 10 } as const;
+export const VISUAL_KEYS = ['attention','readability','visualFocus','clutter','emotionalImpact','titleMatch'] as const;
+export interface VisualAssessment {
+  category: typeof VISUAL_KEYS[number];
+  status: 'evaluated' | 'no_text' | 'difficult' | 'not_applicable' | 'insufficient';
+  confidence: 'low' | 'medium' | 'high';
+  evidence?: string;
+  explanation?: string;
+  score?: number;
+  action?: string;
+  regions: (QaRegion & { evidence: string; source: 'model' })[];
 }

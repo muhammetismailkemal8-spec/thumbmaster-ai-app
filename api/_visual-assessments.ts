@@ -1,0 +1,67 @@
+import { Type } from '@google/genai';
+import { VISUAL_KEYS, VISUAL_LIMITS as limits, type VisualAssessment } from '../src/types.js';
+import { fromGeminiBox } from '../src/utils/qa-regions.js';
+
+export const visualInstruction = `
+In visualAssessments give one independent row per applicable category. Quote one exact visibleObjects or ocrText entry as evidence. Use at most ${limits.description} characters of explanation per category. Do not invent faces or expressions. If uncertain, omit score and boxes. Never give a numeric contrast ratio or claim eye tracking.
+attention: dominant subject or text, color separation and layout. readability: visible text legibility at small size, mark difficult or no_text when appropriate. visualFocus: subject separation and hierarchy. clutter: competing details, crowding and negative space (higher means cleaner). emotionalImpact: emotional storytelling for this niche, independent of curiosity, faces optional. titleMatch: promise vs observed evidence. Only score clutter and emotionalImpact independently (0–100); use existing root scores for other categories. Only when needed, suggest one specific action for readability, visualFocus or clutter.
+Optional boxes: at most ${limits.regions} total. For each, quote exact visible evidence (max ${limits.evidence} characters) and return box_2d [ymin,xmin,ymax,xmax] scaled 0–1000 on the full supplied JPEG. Omit uncertain locations. Never mark an abstract claim. Limit all edits to ${limits.actions}. Compare numbers only within the same semantic role and units. Do not equate years, multipliers, versions and item counts.`;
+
+const str = { type: Type.STRING };
+export const visualSchema = {
+  type: Type.ARRAY, maxItems: String(VISUAL_KEYS.length),
+  items: { type: Type.OBJECT, properties: {
+    category: { ...str, enum: [...VISUAL_KEYS] },
+    status: { ...str, enum: ['evaluated','no_text','difficult','not_applicable','insufficient'] },
+    confidence: { ...str, enum: ['low','medium','high'] },
+    evidence: str, explanation: str, score: { type: Type.NUMBER }, action: str,
+    boxes: { type: Type.ARRAY, maxItems: String(limits.regions), items: {
+      type: Type.OBJECT, properties: { evidence: str, box_2d: { type: Type.ARRAY, items: { type: Type.NUMBER } } },
+      required: ['evidence','box_2d'],
+    } },
+  }, required: ['category','status','confidence'] },
+};
+
+export function readVisualAssessments(rows: unknown, extraction: any): VisualAssessment[] {
+  if (!Array.isArray(rows)) return [];
+  const ocr = extraction?.ocrText ?? [];
+  const visible = new Set([...ocr, ...(extraction?.visibleObjects ?? [])]);
+  const valid = (s: unknown, max: number): s is string =>
+    typeof s === 'string' && !!s.trim() && s.length <= max;
+  const results: VisualAssessment[] = [];
+  let count = 0;
+  for (const row of rows) {
+    if (!VISUAL_KEYS.includes(row?.category) || results.some(r => r.category === row.category)) continue;
+    const { category, confidence, status, evidence, explanation, action, score } = row;
+    const result: VisualAssessment = { category, confidence: 'low', status: 'insufficient', regions: [] };
+    results.push(result);
+    if (!['medium','high'].includes(confidence) || extraction?.confidenceLevel?.toLowerCase() === 'low') continue;
+    result.confidence = confidence;
+    if (status === 'not_applicable' || (category === 'readability' && status === 'no_text' && !ocr.length)) {
+      result.status = status;
+      continue;
+    }
+    const grounded = (s: unknown) => valid(s, limits.evidence) && visible.has(s) &&
+      (category !== 'readability' || ocr.includes(s));
+    if (!grounded(evidence) || !(status === 'evaluated' || (category === 'readability' && status === 'difficult'))) continue;
+    result.status = status;
+    result.evidence = evidence;
+    if (valid(explanation, limits.description)) result.explanation = explanation;
+    if (['clutter','emotionalImpact'].includes(category) && Number.isFinite(score) && score >= 0 && score <= 100)
+      result.score = Math.round(score);
+    if (['readability','visualFocus','clutter'].includes(category) && result.explanation &&
+        valid(action, limits.description) && action.toLowerCase().includes(evidence.toLowerCase()) &&
+        !/\d|\b(?:add|remove|replace|delete|ctr|guarantee|better|attractive)\b/i.test(action) &&
+        /\b(enlarge|move|align|simplify|isolate|separate|dim|increase|reduce|brighten|darken)\b/i.test(action))
+      result.action = action;
+    for (const box of Array.isArray(row.boxes) ? row.boxes : []) {
+      if (count >= limits.regions || !grounded(box?.evidence)) continue;
+      const region = fromGeminiBox(box.box_2d);
+      if (region) {
+        result.regions.push({ ...region, evidence: box.evidence, source: 'model' });
+        count++;
+      }
+    }
+  }
+  return results;
+}

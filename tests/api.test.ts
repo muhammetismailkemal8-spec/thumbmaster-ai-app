@@ -931,7 +931,7 @@ test('one concrete visual observation can complete an analysis with zero issues'
 
 test('analysis characterizes score capping for a model contradiction', async (t) => {
   const model = {
-    titleThumbnailAlignment: 95,
+    visualImpact:45, readability:85, curiosity:30, clarity:70, titleThumbnailAlignment: 95,
     structuredExtraction: {
       ocrText: ['20 FOSSILS'],
       numbersAndQuantities: { titleNumbers: ['10'], thumbnailNumbers: ['20'], hasConflict: true },
@@ -940,6 +940,8 @@ test('analysis characterizes score capping for a model contradiction', async (t)
   const { status, body } = await analyzeModelReply(t, JSON.stringify(model));
   assert.equal(status, 200);
   assert.equal(body.data.overallCtrScore, 40);
+  assert.equal(body.data.rawScore, 44.25);
+  assert.equal(body.data.ctrGrade, 'F');
   assert.equal(body.data.contradictions[0].type, 'numeric_conflict');
 });
 
@@ -1016,7 +1018,8 @@ test('QA excludes general fallbacks, fixed overlays and unsupported commentary',
   }));
   assert.deepEqual(body.data.revisionPlan.adjustDirectives, []);
   assert.deepEqual(body.data.contradictions, []);
-  assert.equal(body.data.isCapped, false);
+  assert.equal(body.data.isCapped, undefined);
+  assert.equal(body.data.overallCtrScore, undefined);
   assert.deepEqual(body.data.qaFindings, []);
 });
 
@@ -1210,7 +1213,7 @@ test('QA rejects measured labels on AI evidence and estimated regions', () => {
 });
 
 test('QA reliability labels preserve legacy contradiction confidence, scores and OCR', async (t) => {
-  const model = { structuredExtraction: numericExtraction, contradictions: [numericContradiction] };
+  const model = { visualImpact: 82, readability: 85, curiosity: 62, clarity: 88, titleThumbnailAlignment: 96, structuredExtraction: numericExtraction, contradictions: [numericContradiction] };
   const { status, body } = await analyzeModelReply(t, JSON.stringify(model));
   assert.equal(status, 200);
   assert.deepEqual(body.data.contradictions, model.contradictions);
@@ -1229,8 +1232,8 @@ async function renderAnalysisReport(data: Partial<import('../src/types.js').Anal
   return renderToStaticMarkup(createElement(LanguageProvider, {
     children: createElement(AnalysisReportView, {
       data: {
-        overallCtrScore: 67,
-        ctrGrade: 'C',
+        overallCtrScore: data.reportVersion === 2 ? undefined : 67,
+        ctrGrade: data.reportVersion === 2 ? undefined : 'C',
         summary: 'Example report',
         strengths: [],
         weaknesses: [],
@@ -1353,6 +1356,7 @@ const modelThumbnailRegion = { visibleValue: '20', x: 0.1, y: 0.2, width: 0.3, h
 
 test('AI region is bound to its contradiction evidence and preserves the legacy API and finding ID', async (t) => {
   const model = {
+    visualImpact: 80, readability: 85, curiosity: 65, clarity: 75, titleThumbnailAlignment: 90,
     structuredExtraction: numericExtraction,
     contradictions: [{ ...numericContradiction, thumbnailRegion: modelThumbnailRegion }],
   };
@@ -2863,13 +2867,13 @@ test('partial observations keep low scores on the specified scale without fabric
     structuredExtraction: { visibleObjects: ['a lamp'] }, visualImpact: 8,
   }));
   assert.equal(body.data.visualImpact, 8);
-  assert.equal(body.data.defaultedScores.length, 4);
+  assert.equal(body.data.missingScores.length, 4);
   assert.deepEqual(body.data.perceptionAnalysis.visualScanpath, []);
   assert.deepEqual(body.data.prioritizedImprovements, []);
   assert.deepEqual(body.data.revisionPlan.adjustDirectives, []);
   const markup = await renderAnalysisReport({ ...body.data, uploadedImage: '/lamp.png' });
-  assert.match(markup, /Partial assessment/);
-  assert.match(markup, /Fixed center guide/);
+  assert.match(markup, /Insufficient assessment data/);
+  assert.doesNotMatch(markup, /Fixed center guide|data-visual-region/);
   assert.doesNotMatch(markup, /Facial Salience|mirror neurons/);
 });
 
@@ -2947,7 +2951,7 @@ test('explicit OCR and title must independently support numeric findings and cap
       contradictions: [numericContradiction], titleThumbnailAlignment: 95,
     }), true, title);
     assert.deepEqual(body.data.qaFindings, []);
-    assert.equal(body.data.isCapped, false);
+    assert.equal(body.data.isCapped, undefined);
     assert.equal(body.data.alignmentDetails.alignmentScore, body.data.titleThumbnailAlignment);
   }
 });
@@ -2958,4 +2962,21 @@ test('an unreadable OCR placeholder is not a visual observation', async t => {
   }));
   assert.equal(status, 502);
   assert.equal(body.code, 'insufficient_observations');
+});
+import './visual.test.js';
+
+test('v2 scores zero without imputing missing or inapplicable data', async t => {
+  const base = { visualImpact:0, readability:0, curiosity:0, clarity:0, titleThumbnailAlignment:0,
+    structuredExtraction:{visibleObjects:['laptop']} };
+  const {body} = await analyzeModelReply(t, JSON.stringify(base));
+  assert.equal(body.data.overallCtrScore,0);
+  assert.equal(body.data.ctrGrade,'F');
+  for(const status of ['not_applicable','insufficient']) {
+    const result = await analyzeModelReply(t,JSON.stringify({...base,readability:90,
+      visualAssessments:[{category:'readability',confidence:'medium',status}]}));
+    assert.equal(result.body.data.readability,undefined);
+    assert.equal(result.body.data.overallCtrScore,undefined);
+    assert.equal(result.body.data.ctrGrade,undefined);
+    assert.equal(result.body.data.visualAssessments[0].status,status);
+  }
 });

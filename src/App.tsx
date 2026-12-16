@@ -221,6 +221,7 @@ export default function App() {
 
   const handleSelectAudit = (audit: SavedAudit) => {
     if (audit.ownerUserId && audit.ownerUserId !== authUserId) return;
+    historyGeneration.current++;
     setErrorMessage(null);
     if (audit.analysis) {
       setCurrentAnalysis({ ...audit.analysis, id: audit.id, uploadedImage: audit.analysis.uploadedImage || audit.thumbnailUrl });

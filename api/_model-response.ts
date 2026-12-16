@@ -18,7 +18,7 @@ export function validModelObject(value: unknown, schema: Shape = { type: Type.OB
     if (depth > 12) return false;
     // The QA adapter validates optional estimated regions and keeps the finding
     // when the estimate is unusable. Apply resource bounds here regardless.
-    if (field === 'thumbnailRegion') shape = {};
+    if (field === 'thumbnailRegion' || field === 'visualAssessments') shape = {};
     if (shape.type === Type.OBJECT && (!item || typeof item !== 'object' || Array.isArray(item))) return false;
     if (shape.type === Type.ARRAY && !Array.isArray(item)) return false;
     if (shape.type === Type.STRING && typeof item !== 'string') return false;

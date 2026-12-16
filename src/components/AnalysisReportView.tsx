@@ -113,8 +113,13 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
           </div>
           <div className="w-full shrink-0 rounded-2xl border border-slate-700 bg-slate-950 p-5 text-center md:w-48">
             <p className="text-xs font-semibold uppercase text-slate-400">{t.heuristicAssessment}</p>
+            {!Number.isFinite(data.overallCtrScore) ? <>
+              <p className="my-2 text-amber-300">{t.missingScores}</p><p className="text-xs text-slate-300">{t.scoreInfo}</p>
+            </> : <>
             <p className="mt-2 text-4xl font-black text-white">{Number.isFinite(data.overallCtrScore) ? data.overallCtrScore : '—'}<span className="text-sm font-normal text-slate-400">/100</span></p>
             {data.ctrGrade && <p className="mt-2 text-sm font-semibold text-emerald-300">{t.gradeLabel}: {data.ctrGrade}</p>}
+              {data.isCapped && <p className="text-xs mt-2 text-amber-300">{t.weightedBase} {data.rawScore} → {t.finalScore} {data.overallCtrScore}</p>}
+            </>}
             <p className="mt-3 text-xs text-slate-400">{t.heuristicDisclaimer}</p>
             {Boolean(data.defaultedScores?.length) && <p className="mt-2 text-xs text-amber-300">{t.partialScores}</p>}
           </div>
@@ -223,9 +228,9 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
         <summary className="cursor-pointer font-semibold">{t.legacyAssessment}</summary>
         <div className="mt-4 space-y-4">
           <p className="text-sm text-slate-300">{t.legacyAssessmentDescription}</p>
-          <p className="text-sm text-slate-200">
+          {Number.isFinite(data.overallCtrScore) ? <p className="text-sm text-slate-200">
             {t.ctrPotential}: {data.overallCtrScore}/100 · {t.gradeLabel}: {data.ctrGrade}
-          </p>
+          </p> : <p>{t.missingScores}</p>}
           {/* Direct Contradictions & Conflict Detections Card (If direct contradictions detected) */}
           {data.contradictions && data.contradictions.length > 0 && (
             <div className="rounded-2xl border-2 border-rose-500/80 bg-rose-950/90 shadow-2xl p-5 sm:p-6 space-y-4 animate-in fade-in">
@@ -343,7 +348,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
             </div>
           )}
 
-          {/* 5-Criteria Deterministic Metrics Grid with Transparent Formula */}
+          {Number.isFinite(data.overallCtrScore) && (
           <div className="space-y-3">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between text-xs text-slate-400 px-1 gap-1">
               <span className="font-semibold text-slate-300">Deterministic Scoring Breakdown (Weighted Sum = Overall Score)</span>
@@ -446,7 +451,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
                 </div>
               ))}
             </div>
-          </div>
+          </div>)}
         </div>
       </details>
 

@@ -43,3 +43,20 @@ export function mentionsQuantity(text: string, value: string) {
     return actual?.unit === expected.unit && actual.microUnits === expected.microUnits;
   });
 }
+
+// Reject ambiguous pairs, including a number reused for multiple roles.
+export function compatibleQuantityContext(title: string, lines: string[], left: string, right: string) {
+  const role = (text: string, value: string) => {
+    const hits = [...text.matchAll(/[%$€£]?\d+(?:[.,]\d+)*[kKM]?%?/g)]
+      .filter(m => mentionsQuantity(m[0], value));
+    if (hits.length !== 1) return;
+    const m = hits[0];
+    const after = text.slice(m.index! + m[0].length);
+    if (/^(19|20)\d{2}$/.test(m[0]) || /^[x×]/i.test(after) || /^%/.test(m[0])) return;
+    if (/[\p{L}]/u.test(text[m.index! - 1] ?? '')) return;
+    return /^\s*(minutes?|mins?|seconds?|secs?|hours?|kg|km|days?|years?|dakika|saat|yıl)\b/i
+      .exec(after)?.[1].toLowerCase().replace(/s$/, '') ?? 'count';
+  };
+  const first = role(title,left);
+  return !!first && first === role(lines.join(' '),right);
+}
