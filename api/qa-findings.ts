@@ -2,11 +2,12 @@ import { mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { qaRuleKey } from '../src/utils/qa-identity.js';
 import { isEstimatedQaRegion } from '../src/utils/qa-regions.js';
 import { createHash } from 'node:crypto';
-import { AI_QA_CATEGORIES, type QaCategory, type QaEvidence, type QaFinding, type StructuredExtraction } from '../src/types.js';
+import { AI_QA_CATEGORIES, type QaCategory, type QaEvidence, type QaFinding, type VisualAssessment, type StructuredExtraction } from '../src/types.js';
 
 type Candidate = Omit<QaFinding, 'id' | 'ruleKey' | 'fingerprint' | 'severity'> & { severity: Exclude<QaFinding['severity'], 'passed'> };
 type LegacyQaInput = {
   contradictions?: unknown;
+  reviews?: VisualAssessment[];
   structuredExtraction?: Partial<StructuredExtraction>;
   revisionPlan?: unknown;
   hasImage: boolean;
@@ -14,6 +15,7 @@ type LegacyQaInput = {
 
 const severityOrder = ['minor', 'major', 'critical'] as const;
 const categories = new Set<string>(AI_QA_CATEGORIES);
+const designCategories = new Set(['readability','visualFocus','clutter']);
 const comparisonSources = ['title', 'thumbnail'] as const;
 const valueRuleCategories = new Set(['numeric_conflict', 'brand_conflict', 'model_conflict']);
 
@@ -52,7 +54,10 @@ export function validateQaFindings(value: unknown): value is QaFinding[] {
       return false;
     }
     const evidence = finding.evidence as QaEvidence[];
-    if (finding.category === 'directive_conflict') {
+    if (designCategories.has(finding.category)) {
+      if (finding.checkType !== 'ai_assessment' || finding.confidence !== 'medium' ||
+          !hasText(finding.recommendedAction) || !evidence.length || evidence.some(e => e.source !== 'thumbnail')) return false;
+    } else if (finding.category === 'directive_conflict') {
       if (finding.checkType !== 'revision_plan_rule' || evidence.length < 2 || evidence.some(item => item.source !== 'revision_plan') ||
           new Set(evidence.map(item => canonical(item.value))).size < 2) return false;
     } else if (finding.confidence !== 'medium' ||
@@ -209,7 +214,7 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
     input.structuredExtraction.ocrText.some(hasText);
   for (const item of reported) {
     if (!isRecord(item) || typeof item.type !== 'string' || !categories.has(item.type) ||
-        item.type === 'directive_conflict' || !hasText(item.description) ||
+        designCategories.has(item.type) || item.type === 'directive_conflict' || !hasText(item.description) ||
         (item.confidence !== 'medium' && item.confidence !== 'high')) continue;
     const severity = severityOrder.find(level => level === item.severity);
     if (!severity) continue;
@@ -256,6 +261,21 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
       ruleKey: qaRuleKey(candidate.category),
       fingerprint, category: candidate.category,
       severity, checkType, confidence: candidate.confidence, description, evidence: mergedEvidence,
+    });
+  }
+  // Only one edit per target. Conflicting suggestions need review, not two checkboxes.
+  const reviews = (input.reviews ?? []).filter(r => r.action && r.evidence && r.explanation && designCategories.has(r.category));
+  for (const review of reviews) {
+    const target = canonical(review.evidence!);
+    if (reviews.some(other => other !== review && canonical(other.evidence!) === target && other.action !== review.action) ||
+        [...findings.values()].some(item => item.evidence.some(e => canonical(e.value) === target))) continue;
+    const category = review.category as QaCategory;
+    const fingerprint = createHash('sha256').update(JSON.stringify([category,target])).digest('hex');
+    const region = review.regions.find(r => canonical(r.evidence) === target);
+    findings.set(fingerprint, {
+      id: 'qa-' + fingerprint, fingerprint, category, ruleKey: qaRuleKey(category), confidence: 'medium',
+      severity: 'major', checkType: 'ai_assessment', description: review.explanation!, recommendedAction: review.action,
+      evidence: [{ source: 'thumbnail', provenance: 'ai_inferred', value: review.evidence!, region }],
     });
   }
   return [...findings.values()].sort((a, b) => compareText(a.id, b.id));

@@ -1,3 +1,6 @@
+import { groupFindings } from './qa-grouping.js';
+import { VISUAL_LIMITS } from '../types.js';
+import type { englishTranslations } from '../i18n/translations.js';
 import { qaValuesDiffer } from './qa-values.js';
 import type { QaFinding, RevisionProgress } from '../types.js';
 
@@ -81,4 +84,21 @@ export function clearSavedThumbnailHistory(storage: Pick<Storage, 'length' | 'ke
     const key = storage.key(index);
     if (key?.startsWith(progressKey(''))) storage.removeItem(key);
   }
+}
+
+export function smartPlan(findings: QaFinding[] = [], t: typeof englishTranslations) {
+  const edits = getQaRevisionItems(findings);
+  const design = ['readability','visualFocus','clutter'];
+  return groupFindings(findings).flatMap(({finding}) => {
+    if (finding.action === 'NO_CHANGE' || !['critical','major'].includes(finding.severity)) return [];
+    const comparison = edits.find(e => e.findingId === finding.id);
+    const index = design.indexOf(finding.category);
+    const measured = finding.checkType === 'browser_image_measurement';
+    const action = comparison ? t.qaRevisionInstruction(comparison.thumbnailValue,comparison.titleValue)
+      : measured ? t.technicalEdit[finding.category] : index >= 0 ? finding.recommendedAction : undefined;
+    if (!action) return [];
+    const priority = comparison ? (finding.severity === 'critical' ? 1 : 2) : measured ? 6 : 3 + index;
+    return [{id: 'revision-' + finding.id, findingId: finding.id, severity:finding.severity,
+      priority, action, finding, comparison}];
+  }).sort((a,b) => a.priority-b.priority).slice(0,VISUAL_LIMITS.actions);
 }

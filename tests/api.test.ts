@@ -1285,7 +1285,7 @@ test('QA UI orders Critical, Warning, Info and Passed and never infers a pass', 
     ],
   }));
   assert.deepEqual([...markup.matchAll(/<dt>([^<]+)<\/dt><dd[^>]*>(\d+)<\/dd>/g)].map(match => match.slice(1)), [
-    ['Critical', '1'], ['Warning', '1'], ['Info', '1'], ['Passed', '0'],
+    ['Critical Issues', '1'], ['Warnings', '1'], ['Recommendations', '1'], ['Passed Checks', '0'],
   ]);
   assert.deepEqual([...markup.matchAll(/>(Critical|Major|Minor) observation<\/p>/g)].map(match => match[1]), [
     'Critical', 'Major', 'Minor',
@@ -1346,8 +1346,8 @@ test('QA cover regions come from the selected finding and valid thumbnail eviden
 test('QA cover markup preserves locationless findings without fabricating an overlay', async () => {
   const [finding] = adaptLegacyQaFindings({ hasImage: true, contradictions: [numericContradiction] });
   const markup = await renderAnalysisReport({ qaFindings: [finding], uploadedImage: '/sample.png' });
-  assert.match(markup, /aria-label="Select finding: The title says 10 and the thumbnail shows 20."/);
-  assert.match(markup, /aria-pressed="false" aria-controls="qa-cover-preview"/);
+  assert.match(markup, /The title says 10 and the thumbnail shows 20/);
+  assert.doesNotMatch(markup, /aria-controls="qa-cover-preview"/);
   assert.match(markup, /Location not verified/);
   assert.doesNotMatch(markup, /data-qa-region/);
 });
@@ -1446,7 +1446,7 @@ test('QA checklist renders only linked items and omits legacy fallback instructi
   assert.ok(checklist);
   assert.match(checklist, new RegExp(`data-finding-id="${finding.id}"`));
   assert.match(checklist, new RegExp(`href="#qa-finding-${finding.id}"`));
-  assert.match(checklist, /update the thumbnail evidence/);
+  assert.match(checklist, /If the video confirms “10”, change “20” to “10”/);
   assert.doesNotMatch(checklist, /Generic fallback/);
   const empty = await renderAnalysisReport({ revisionPlan });
   assert.match(empty, /No actionable QA findings/);
@@ -1634,7 +1634,7 @@ test('measured Passed and NO_CHANGE render with provenance and never enter the r
   const { findings } = await measureThumbnail(new Blob([Uint8Array.of(0xff, 0xd8, 0xff)]),
     'processed_image', async () => ({ width: 1600, height: 900, close() {} }));
   const markup = qaMarkup(await renderAnalysisReport({ qaFindings: findings }));
-  assert.match(markup, /<dt>Passed<\/dt><dd[^>]*>4<\/dd>/);
+  assert.match(markup, /<dt>Passed Checks<\/dt><dd[^>]*>4<\/dd>/);
   assert.match(markup, /Browser image measurement/);
   assert.match(markup, /Processed upload/);
   assert.match(markup, /No change needed/);
@@ -1677,7 +1677,7 @@ test('QA markers and checklist come before legacy rating and report details', as
   const checklist = markup.indexOf('id="revision-checklist-title"');
   const assessment = markup.indexOf('Legacy assessment');
   assert.ok(preview !== -1 && preview < findings && findings < checklist && checklist < assessment);
-  assert.match(qaMarkup(markup), /aria-controls="qa-cover-preview"/);
+  assert.match(qaMarkup(markup), /Location not verified/);
   assert.doesNotMatch(qaMarkup(markup), /CTR|Assessment Grade|Generate/);
   assert.match(markup, /Legacy report details/);
   assert.doesNotMatch(markup, /<details[^>]*\bopen\b/);

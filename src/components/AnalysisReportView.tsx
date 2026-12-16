@@ -1,3 +1,5 @@
+import { groupFindings } from '../utils/qa-grouping';
+import { smartPlan } from '../utils/qa-revisions';
 import { ConceptRequestError } from '../auth/concept-client';
 import { YouTubeHomepagePreview } from './YouTubeHomepagePreview';
 import { InteractiveVisualAnalysis } from './InteractiveVisualAnalysis';
@@ -44,9 +46,63 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
   const activeFinding = data.qaFindings?.find(finding => finding === selectedFinding);
   const activeRegions = imageReady ? getQaFindingRegions(activeFinding) : [];
 
+  const grouped = React.useMemo(() => groupFindings(data.qaFindings), [data.qaFindings]);
+  const plan = React.useMemo(() => smartPlan(data.qaFindings,t), [data.qaFindings,t]);
   const groups = qaStatusOrder.map(status => ({
-    status,
-    findings: (data.qaFindings ?? []).filter(finding => qaStatusBySeverity[finding.severity] === status),
+    status, findings: grouped.filter(({finding}) => qaStatusBySeverity[finding.severity] === status),
+  }));
+  const showRegion = (finding: QaFinding) => {
+    setSelectedFinding(finding);
+    preview.current?.focus({preventScroll:true});
+    preview.current?.scrollIntoView({ block:'center' });
+  };
+  const cards = groups.flatMap(({status, findings}) => findings.map(({finding,items}) => {
+    const measured = finding.checkType === 'browser_image_measurement';
+    const edit = plan.find(e => e.findingId === finding.id);
+    const pair = edit?.comparison;
+    const selected = activeFinding === finding;
+    const located = imageReady && getQaFindingRegions(finding).length > 0;
+    const passed = status === 'passed';
+    const label = passed ? finding.description : t.issueNames[finding.category] ?? finding.description;
+    const impact = measured ? t.technicalImpact : finding.recommendedAction ? t.designImpact : t.issueImpact;
+    const card = (
+      <li key={finding.id} tabIndex={-1} id={'qa-finding-'+finding.id}
+          className={'scroll-mt-28 space-y-2 rounded-xl border bg-slate-950/70 p-4 text-sm break-words ' +
+            (selected ? 'border-sky-400' : status === 'critical' ? 'border-rose-500/60' : 'border-slate-800')}>
+        <div className="flex flex-wrap gap-2 items-center">
+          <span className={'rounded-md border px-2 py-1 text-xs font-bold '+qaStatusColor[status]}>{t.qaStatuses[status]}</span>
+          <h3 className="font-semibold text-white">{label}</h3>
+        </div>
+        {!passed && <>
+          <p className="text-slate-300">{pair ? t.valueMismatch(pair.thumbnailValue,pair.titleValue)
+            : measured ? items.map(f=>t.qaEvidenceSources[f.evidence[0].source]).join(' · ') + ' — ' + finding.evidence[0].value
+            : finding.description !== label ? finding.description : impact}</p>
+          {!pair && (measured || finding.description !== label) && <p className="text-xs text-slate-400">{impact}</p>}
+          {edit && <p className="text-slate-200"><strong className="text-sky-300">{t.recommendedFix}</strong> · {edit.action}</p>}
+          {!edit && measured && <p>{t.technicalEdit[finding.category]}</p>}
+          {!edit && !measured && <p className="text-slate-400">{t.reviewContent}</p>}
+          {located ? <button type="button" aria-pressed={selected} aria-controls="qa-cover-preview"
+            className="rounded-lg border border-sky-600 px-3 py-2 text-xs text-sky-200"
+            onClick={()=>selected ? setSelectedFinding(undefined) : showRegion(finding)}>
+            {selected ? t.hideRegion : t.showRegion}
+          </button> : !measured && <p className="text-xs text-slate-400">{t.qaLocationUnverified}</p>}
+        </>}
+        <details className="text-xs text-slate-300">
+          <summary className="cursor-pointer py-1 font-medium text-slate-400">{t.viewEvidence}</summary>
+          <p className="py-1">{t.qaCheckTypes[finding.checkType] ?? t.qaReliabilityUnrecorded}
+            {!measured && t.qaCheckTypes[finding.checkType] && <> · {t.qaConfidence[finding.confidence]}</>}</p>
+          {measured ? items.map(f=><div key={f.id} className="py-2"><ImageMeasurementDetails finding={f}/></div>) :
+            <>
+              {pair && <p>{finding.description}</p>}
+              <ul className="list-disc pl-4">{finding.evidence.map((e,i)=><li key={i}>
+                {e.provenance ? t.qaEvidenceSources[e.source] : t.qaEvidenceSourceUnrecorded}
+                {e.source === 'thumbnail' && e.provenance === 'ai_inferred' && isEstimatedQaRegion(e.region) ? t.qaEstimatedRegion : ''}{' — '}{e.value}
+              </li>)}</ul>
+            </>}
+        </details>
+      </li>
+    );
+    return {card,passed,measured};
   }));
 
   return (
@@ -57,7 +113,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
         <div className="flex flex-col md:flex-row items-center justify-between gap-6 relative z-10">
           {/* Main Thumbnail Preview if available */}
           {data.uploadedImage && (
-            <div ref={preview} id="qa-cover-preview" className="w-full min-w-0 shrink-0 scroll-mt-28 lg:scroll-mt-20 md:w-72">
+            <div ref={preview} tabIndex={-1} id="qa-cover-preview" className="w-full min-w-0 shrink-0 scroll-mt-28 lg:scroll-mt-20 md:w-72">
               <div className="relative overflow-hidden rounded-xl border border-slate-700 bg-black shadow-lg">
                 <img
                   key={data.uploadedImage}
@@ -130,8 +186,13 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
       </section>
       {data.uploadedImage ? <InteractiveVisualAnalysis key={data.id} data={data} imageUrl={data.uploadedImage} /> : <p className="my-6 rounded-xl border border-slate-700 p-4 text-sm text-slate-300">{t.visualImageUnavailable}</p>}
       <div className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-6">
-        <section aria-labelledby="qa-findings-title" className="relative mt-6 space-y-4 border-t border-slate-800 pt-5">
+        <section aria-labelledby="qa-findings-title" className="relative space-y-4">
           <h2 id="qa-findings-title" className="text-lg font-bold text-white">{t.qaFindingsTitle}</h2>
+          {data.isCapped && data.capReason && <details className="rounded-xl border border-amber-800/60 p-3 text-sm text-amber-200">
+            <summary className="cursor-pointer">{t.scoringRule} · {t.weightedBase} {data.rawScore} → {t.finalScore} {data.overallCtrScore}</summary>
+            <p className="mt-2">{data.capReason}</p>
+            <p>{t.visualNames.titleMatch} {data.titleThumbnailAlignment}/100 · {t.overallLimit} {data.appliedCap}/100</p>
+          </details>}
           {data.qaFindingsUnavailable && (
             <p className="text-sm text-amber-300">{t.qaUnavailable}</p>
           )}
@@ -146,67 +207,21 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
               <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {groups.map(({ status, findings }) => (
                   <div key={status} className={`flex justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${qaStatusColor[status]}`}>
-                    <dt>{t.qaStatuses[status]}</dt>
+                    <dt>{t.qaSummary[status]}</dt>
                     <dd className="font-semibold">{findings.length}</dd>
                   </div>
                 ))}
               </dl>
-              <ul className="space-y-3">
-                {groups.flatMap(({ status, findings }) => findings.map(finding => {
-                  const isMeasurement = finding.checkType === 'browser_image_measurement';
-                  const selected = activeFinding === finding;
-                  const hasLocation = imageReady && getQaFindingRegions(finding).length > 0;
-                  return (
-                    <li id={`qa-finding-${finding.id}`} key={finding.id} className={`relative scroll-mt-28 space-y-2 lg:scroll-mt-20 rounded-xl border bg-slate-950/70 p-4 text-sm ${selected ? 'border-sky-400' : 'border-slate-800'}`}>
-                      {!isMeasurement && <button
-                        type="button"
-                        aria-label={`${t.qaSelectFinding}: ${finding.description}`}
-                        aria-pressed={selected}
-                        aria-controls={data.uploadedImage ? 'qa-cover-preview' : undefined}
-                        className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-sky-400"
-                        onClick={() => {
-                          setSelectedFinding(finding);
-                          if (hasLocation) preview.current?.scrollIntoView({ block: 'nearest' });
-                        }}
-                      />}
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                        <span className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${qaStatusColor[status]}`}>
-                          {t.qaStatuses[status]}
-                        </span>
-                        <span className="font-semibold text-slate-100">
-                          {t.qaCheckTypes[finding.checkType] ?? t.qaReliabilityUnrecorded}
-                        </span>
-                        {!isMeasurement && t.qaCheckTypes[finding.checkType] && (
-                          <span className="text-xs text-slate-400">{t.qaConfidence[finding.confidence]}</span>
-                        )}
-                      </div>
-                      <p className="break-words text-slate-200">{finding.description}</p>
-                      {isMeasurement ? <ImageMeasurementDetails finding={finding} /> : (
-                        <>
-                          <div className="text-xs text-slate-300">
-                            <p className="font-semibold">{t.qaEvidence}</p>
-                            <ul className="mt-1 list-disc space-y-1 break-words pl-4">
-                              {finding.evidence.map((evidence, index) => (
-                                <li key={index}>
-                                  {evidence.provenance ? t.qaEvidenceSources[evidence.source] : t.qaEvidenceSourceUnrecorded}
-                                  {evidence.source === 'thumbnail' && evidence.provenance === 'ai_inferred' && isEstimatedQaRegion(evidence.region) ? t.qaEstimatedRegion : ''}{' — '}{evidence.value}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                          <p className="text-xs text-slate-400">
-                            {hasLocation ? t.qaEstimatedLocation : t.qaLocationUnverified}
-                          </p>
-                        </>
-                      )}
-                    </li>
-                  );
-                }))}
-              </ul>
+              <ul className="space-y-3">{cards.filter(c=>!c.passed).sort((a,b)=>Number(a.measured)-Number(b.measured)).map(c=>c.card)}</ul>
+              {cards.some(c=>c.passed) && <details>
+                <summary className="cursor-pointer text-sm text-emerald-300">{t.qaSummary.passed} ({cards.filter(c=>c.passed).length})</summary>
+                <ul className="mt-2 space-y-2">{cards.filter(c=>c.passed).map(c=>c.card)}</ul>
+              </details>}
             </>
           )}
         </section>
       </div>
+      <div className="mt-6"><ThumbnailRevisionPlanSection key={data.id} data={data} plan={plan} onRegion={imageReady ? showRegion : undefined} /></div>
     </div>
   );
 };
@@ -221,7 +236,6 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
   return (
     <div className="mx-auto max-w-7xl space-y-8 px-4 py-6 text-slate-100">
       <AnalysisOverviewBanner data={data} onGenerateConcept={onGenerateConcept} />
-      <ThumbnailRevisionPlanSection key={data.id} data={data} />
       <ViewerInstinctCard data={data} />
 
       <details className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm">

@@ -5,7 +5,7 @@ import { matchesImageContainer } from './_image-structure.js';
 import { hasAnalysisObservation, modelResponseFitsBudget, validModelObject } from './_model-response.js';
 import { isIP } from 'node:net';
 import { normalizeViewerInstinct } from '../src/utils/viewer-instinct.js';
-import { VIEWER_INSTINCT_KINDS } from '../src/types.js';
+import { VISUAL_LIMITS, VIEWER_INSTINCT_KINDS } from '../src/types.js';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAnalyzeQaFindings } from './qa-findings.js';
@@ -2045,11 +2045,12 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     // Normalize Prioritized Improvements (Max 3)
     let prioritizedImprovements: any[] = [];
     if (Array.isArray(parsedData.prioritizedImprovements) && parsedData.prioritizedImprovements.length > 0) {
-      prioritizedImprovements = parsedData.prioritizedImprovements.slice(0, 3).map((item: any) => ({
-        observation: sanitizeString(item.observation || 'Visual element in composition', 300),
-        suggestedAction: sanitizeString(item.suggestedAction || 'Adjust contrast and focus', 300),
-        reason: sanitizeString(item.reason || 'Improves focal clarity', 300),
-        tradeoffOrUncertainty: sanitizeString(item.tradeoffOrUncertainty || 'May slightly adjust aesthetic balance', 300),
+      prioritizedImprovements = parsedData.prioritizedImprovements.filter((item: any) =>
+        item.observation?.trim() && item.suggestedAction?.trim()).slice(0, 3).map((item: any) => ({
+        observation: sanitizeString(item.observation || '', 300),
+        suggestedAction: sanitizeString(item.suggestedAction || '', 300),
+        reason: sanitizeString(item.reason || '', 300),
+        tradeoffOrUncertainty: sanitizeString(item.tradeoffOrUncertainty || '', 300),
       }));
     } else if (Array.isArray(parsedData.actionableTips) && parsedData.actionableTips.length > 0) {
       prioritizedImprovements = parsedData.actionableTips.slice(0, 3).map((tip: string) => ({
@@ -2210,6 +2211,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     }
 
     const adaptedQaFindings = getAnalyzeQaFindings({
+      reviews: parsedData.visualAssessments,
       hasImage: Boolean(parsedImage),
       contradictions: modelContradictions,
       structuredExtraction: parsedData.structuredExtraction,
@@ -2217,6 +2219,19 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     });
 
     const qaFindings = adaptedQaFindings ?? [];
+    // Bound unique boxes across both the new category output and legacy contradictions.
+    const locations = new Set<string>();
+    const accept = (r: {x:number;y:number;width:number;height:number}) => {
+      const key = JSON.stringify([r.x,r.y,r.width,r.height]);
+      if (locations.has(key)) return true;
+      if (locations.size >= VISUAL_LIMITS.regions) return false;
+      locations.add(key);
+      return true;
+    };
+    for (const finding of qaFindings) {
+      for (const e of finding.evidence) if (e.region && !accept(e.region)) delete e.region;
+    }
+    for (const review of parsedData.visualAssessments) review.regions = review.regions.filter(accept);
     const viewerInstinct = parsedImage
       ? normalizeViewerInstinct(parsedData.viewerInstinct, parsedData.structuredExtraction, qaFindings)
       : [];

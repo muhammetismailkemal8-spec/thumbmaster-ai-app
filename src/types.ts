@@ -227,6 +227,7 @@ export interface ThumbnailRevisionPlan {
 }
 
 export const AI_QA_CATEGORIES = [
+  'readability', 'visualFocus', 'clutter',
   'topic_mismatch',
   'category_mismatch',
   'audience_mismatch',
@@ -276,6 +277,7 @@ export interface QaFinding {
   category: QaCategory;
   severity: ContradictionItem['severity'] | 'passed';
   action?: 'NO_CHANGE';
+  recommendedAction?: string;
   measurement?: { rule: string; threshold?: string };
   confidence: 'high' | 'medium';
   description: string;

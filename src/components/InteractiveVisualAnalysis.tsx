@@ -10,12 +10,10 @@ import {
   Smile,
   Link2,
   AlertOctagon,
+  ShieldAlert,
   Smartphone,
   X,
-  CheckCircle2,
-  AlertTriangle,
   Info,
-  ShieldAlert,
   Sparkles,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -39,7 +37,6 @@ interface CategoryConfig {
   key: CategoryKey;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  isAvailable: boolean;
   score?: number;
   badge?: string;
   badgeColor?: string;
@@ -80,21 +77,22 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
 
   const reviews = data.visualAssessments ?? [];
   const assessment = reviews.find(item => item.category === selectedCategory);
-  const titleRegions = (data.qaFindings ?? []).flatMap(f => getQaFindingRegions(f)
+  const titleRegions = (data.qaFindings ?? []).filter(f => f.evidence.some(e => e.source === 'title')).flatMap(f => getQaFindingRegions(f)
     .map(region => ({ ...region, evidence: f.description })));
   const all = reviews.flatMap(item => item.regions.filter(isEstimatedQaRegion));
   const mobile = selectedCategory === 'mobileView';
+  const ocr = data.structuredExtraction?.ocrText;
+  const noText = !ocr?.length && (data.structuredExtraction?.thumbnailTextAmount === 'none' ||
+    reviews.some(r => r.category === 'readability' && r.status === 'no_text'));
   const regions = (mobile ? [...all, ...titleRegions] :
     selectedCategory === 'contradictions' ? titleRegions :
     selectedCategory === 'titleMatch' && titleRegions.length ? titleRegions :
-    assessment?.regions.filter(isEstimatedQaRegion) ?? []).filter((region, i, list) =>
+    selectedCategory === 'readability' && noText ? [] : assessment?.regions.filter(isEstimatedQaRegion) ?? []).filter((region, i, list) =>
       list.findIndex(r => r.x === region.x && r.y === region.y && r.width === region.width && r.height === region.height) === i);
-  const ocr = data.structuredExtraction?.ocrText;
-  const noText = data.structuredExtraction?.thumbnailTextAmount === 'none' && !ocr?.length;
   const category = (key: CategoryKey, icon: CategoryConfig['icon'], score?: number): CategoryConfig => {
     const review = reviews.find(item => item.category === key);
     const unavailable = review && !['evaluated','difficult'].includes(review.status);
-    return { key, icon, label: t.visualNames[key], isAvailable: true,
+    return { key, icon, label: t.visualNames[key],
       score: unavailable || (key === 'readability' && noText) ? undefined : score ?? review?.score };
   };
   const categories = [
@@ -119,15 +117,17 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
   };
 
   const handleCategoryClick = (key: CategoryKey) => {
+    setIsMobileSimulated(false);
     setSelectedCategory((prev) => (prev === key ? null : key));
   };
 
   const handleClear = () => {
+    setIsMobileSimulated(false);
     setSelectedCategory(null);
   };
 
   return (
-    <section className="max-w-6xl mx-auto px-4 space-y-6 text-slate-100">
+    <section className="max-w-6xl mx-auto space-y-4 text-slate-100">
       {/* Section Header */}
       <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-5 sm:p-6 shadow-xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-rose-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -182,7 +182,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
             {categories.map((cat) => {
               const Icon = cat.icon;
               const isActive = selectedCategory === cat.key;
@@ -194,7 +194,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                   type="button"
                   aria-pressed={selectedCategory === cat.key}
                   onClick={() => handleCategoryClick(cat.key)}
-                  className={`group flex items-center space-x-2.5 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-[13px] font-bold transition-all duration-200 shadow-sm cursor-pointer select-none ${
+                  className={`group flex flex-wrap items-center justify-center gap-1 sm:gap-2.5 px-1 sm:px-4 py-2.5 rounded-xl text-xs sm:text-[13px] font-bold transition-all duration-200 shadow-sm cursor-pointer select-none ${
                     isActive
                       ? isRedAlert
                         ? 'bg-red-600 text-white shadow-lg shadow-red-600/40 ring-2 ring-red-400 scale-[1.02]'
@@ -205,7 +205,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 shrink-0 transition-transform group-hover:scale-110 ${
+                    className={`hidden sm:block w-4 h-4 shrink-0 transition-transform group-hover:scale-110 ${
                       isActive ? 'text-white' : 'text-slate-400 group-hover:text-white'
                     }`}
                   />
@@ -281,7 +281,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
           {/* Scalable 16:9 Thumbnail Sandbox */}
           <div className="flex justify-center items-center">
             <div
-              className={`relative rounded-xl overflow-hidden bg-black shadow-inner transition-all duration-300 ${
+              className={`relative overflow-hidden bg-black shadow-inner transition-all duration-300 ${
                 isMobileSimulated && selectedCategory === 'mobileView'
                   ? 'w-[200px] border-2 border-slate-700 shadow-2xl'
                   : 'w-full'
@@ -296,13 +296,13 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
 
               {regions.map((r, i) => (
                 <span key={i} data-visual-region={i} aria-hidden="true"
-                  className="absolute pointer-events-none ring-2 ring-inset ring-amber-300 bg-amber-300/10"
+                  className="absolute overflow-hidden pointer-events-none ring-2 ring-inset ring-amber-300 bg-amber-300/10"
                   style={{left: r.x*100+'%', top: r.y*100+'%', width: r.width*100+'%', height: r.height*100+'%'}}>
                   <span className="absolute top-0 left-0 bg-amber-300 text-black text-xs font-bold px-1">{i+1}</span>
                 </span>
               ))}
               {mobile && <span className="absolute flex items-center justify-center rounded bg-black/90 text-white text-xs"
-                aria-label={t.guide} style={{left:'74%',top:'79%',width:'24%',height:'18%'}}>12:48</span>}
+                aria-label={t.guide} style={{left:badge.x*100+'%',top:badge.y*100+'%',width:badge.width*100+'%',height:badge.height*100+'%'}}>12:48</span>}
             </div>
           </div>
         </div>

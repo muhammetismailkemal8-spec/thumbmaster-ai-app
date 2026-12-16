@@ -1,12 +1,13 @@
+import { getQaFindingRegions } from '../utils/qa-regions';
 import React, { useState } from 'react';
 import { Copy } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import type { AnalysisResult, RevisionProgress } from '../types';
-import { getQaRevisionItems, readRevisionProgress, saveRevisionProgress } from '../utils/qa-revisions';
+import type { AnalysisResult, QaFinding, RevisionProgress } from '../types';
+import { smartPlan, readRevisionProgress, saveRevisionProgress } from '../utils/qa-revisions';
 
-export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult }> = ({ data }) => {
+export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan?: ReturnType<typeof smartPlan>; onRegion?: (f:QaFinding)=>void }> = ({ data, plan, onRegion }) => {
   const { t } = useLanguage();
-  const items = getQaRevisionItems(data.qaFindings);
+  const items = plan ?? smartPlan(data.qaFindings,t);
   const [progress, setProgress] = useState<RevisionProgress[]>(() => {
     try {
       return data.id && typeof window !== 'undefined' ? readRevisionProgress(window.localStorage, data.id) : [];
@@ -33,8 +34,8 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult }> = 
   };
 
   const copyChecklist = async () => {
-    const lines = items.map(({ findingId, thumbnailValue, titleValue }) =>
-      `[${completed.has(findingId) ? 'x' : ' '}] ${t.qaRevisionInstruction(thumbnailValue, titleValue)}`,
+    const lines = items.map(({ findingId, action }) =>
+      `[${completed.has(findingId) ? 'x' : ' '}] ${action}`,
     );
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
@@ -60,16 +61,20 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult }> = 
       ) : (
         <>
           <p role="status" className="text-sm text-slate-400">{t.qaRevisionCompleted(completedCount, items.length)}</p>
+          <progress className="w-full h-2 accent-sky-400" aria-label={t.qaRevisionChecklist} value={completedCount} max={items.length}/>
+          <p className="text-xs text-slate-400">{t.userMarked}</p>
           <ul className="space-y-2">
-            {items.map(({ findingId, severity, thumbnailValue, titleValue }) => (
-              <li key={findingId} data-finding-id={findingId} className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+            {items.map(({ findingId, severity, action, finding, id }) => (
+              <li key={id} data-finding-id={findingId} className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
                 <label className="flex cursor-pointer items-start gap-3 text-sm text-slate-200">
                   <input type="checkbox" checked={completed.has(findingId)} onChange={() => toggle(findingId)} className="mt-1 h-4 w-4 shrink-0 accent-amber-400" />
-                  <span className="min-w-0 break-words">{t.qaRevisionInstruction(thumbnailValue, titleValue)}</span>
+                  <span className="min-w-0 break-words">{action}</span>
                 </label>
                 <a className="inline-block pl-7 text-xs font-semibold text-sky-300 underline" href={`#qa-finding-${encodeURIComponent(findingId)}`}>
                   {t.qaStatuses[severity === 'critical' ? 'critical' : 'warning']} · {t.qaRevisionViewFinding}
                 </a>
+                {onRegion && !!getQaFindingRegions(finding).length && <button type="button" className="pl-7 text-xs text-sky-300 underline"
+                  onClick={()=>onRegion(finding)}>{t.showRegion}</button>}
               </li>
             ))}
           </ul>

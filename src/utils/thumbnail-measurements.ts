@@ -37,7 +37,10 @@ export async function measureThumbnail<T extends DecodedImage = ImageBitmap>(
   }
 
   const limit = scope === 'source_image' ? MAX_SOURCE_IMAGE_BYTES : MAX_UPLOAD_IMAGE_BYTES;
-  const preferredRatio = Math.abs(width / height - 16 / 9) <= 0.002;
+  const delta = Math.abs(width / height - 16 / 9);
+  const preferredRatio = delta <= 0.002;
+  // Below 1% relative width difference the crop is small. Keep the measurement as advice.
+  const nearWidescreen = delta <= 16 / 9 * 0.01 + Number.EPSILON;
   const divisor = gcd(width, height);
 
   const finding = (
@@ -59,7 +62,7 @@ export async function measureThumbnail<T extends DecodedImage = ImageBitmap>(
     findings: [
       finding('image_dimensions', 'Pixel dimensions', `${width} × ${height} px`, width >= 1280 && height >= 720 ? 'passed' : 'major',
         'Application recommendation for thumbnail resolution.', 'At least 1,280 × 720 px'),
-      finding('image_aspect_ratio', 'Aspect ratio', `${width / divisor}:${height / divisor}`, preferredRatio ? 'passed' : 'major',
+      finding('image_aspect_ratio', 'Aspect ratio', `${width / divisor}:${height / divisor}`, preferredRatio ? 'passed' : nearWidescreen ? 'minor' : 'major',
         'Application recommendation for a widescreen thumbnail.', '16:9 ± 0.002 (width ÷ height)'),
       finding('image_format', 'File format', format, 'passed',
         'The file signature identifies a supported format and the browser decoded it.', 'JPEG, PNG or WebP'),
