@@ -302,6 +302,7 @@ export interface AnalysisResult {
   id?: string;
   timestamp?: number;
   overallCtrScore: number;
+  defaultedScores?: string[];
   overallAssessmentScore?: number;
   ctrGrade: string;
   rawScore?: number;

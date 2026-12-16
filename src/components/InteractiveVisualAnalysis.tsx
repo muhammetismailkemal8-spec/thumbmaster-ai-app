@@ -44,10 +44,11 @@ interface CategoryConfig {
   badgeColor?: string;
 }
 
-const getScorePillStyle = (score: number, isActive: boolean) => {
+const getScorePillStyle = (score: number | undefined, isActive: boolean) => {
   if (isActive) {
     return 'bg-white text-rose-950 shadow-md ring-2 ring-white/70 font-black';
   }
+  if (score === undefined) return 'text-slate-400';
   if (score >= 90) {
     return 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/60 shadow-[0_0_12px_rgba(16,185,129,0.35)] ring-1 ring-emerald-400/40';
   }
@@ -61,13 +62,13 @@ const getScorePillStyle = (score: number, isActive: boolean) => {
 };
 
 const getEmotionalToneLabel = (tone: any): string => {
-  if (!tone) return 'Emotional Hook';
+  if (!tone) return '—';
   if (typeof tone === 'string') return tone;
   if (typeof tone === 'object') {
     if (tone.thumbnailTone) return String(tone.thumbnailTone);
-    if (tone.titleTone) return String(tone.titleTone);
+
   }
-  return 'Emotional Hook';
+  return '—';
 };
 
 const getOcrTextDisplay = (ocr: any): string => {
@@ -78,14 +79,18 @@ const getOcrTextDisplay = (ocr: any): string => {
 };
 
 export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps> = ({
-  data,
+  data: report,
   imageUrl,
 }) => {
   const { t } = useLanguage();
   const [selectedCategory, setSelectedCategory] = useState<CategoryKey | null>('attention');
   const [isMobileSimulated, setIsMobileSimulated] = useState<boolean>(false);
 
-  const thumbnailSrc = imageUrl || data.uploadedImage || 'https://picsum.photos/seed/analysis/1280/720';
+  const data = { ...report };
+  for (const key of ['visualImpact', 'readability', 'clarity', 'curiosity', 'titleThumbnailAlignment'] as const) {
+    if (report.defaultedScores?.includes(key)) data[key] = undefined;
+  }
+  const thumbnailSrc = imageUrl || data.uploadedImage;
 
   // Contradictions check
   const hasContradictions = Boolean(
@@ -135,8 +140,8 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
       label: 'Attention',
       icon: Eye,
       isAvailable: true,
-      score: data.visualImpact ?? data.perceptionAnalysis?.visualAttentionHeuristicScore,
-      badge: 'Estimated Attention Area',
+      score: data.visualImpact,
+      badge: t.fixedAttention,
       badgeColor: 'border-blue-500/40 text-blue-400 bg-blue-500/10',
     },
     {
@@ -188,7 +193,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
       score: data.titleThumbnailAlignment,
       badge: data.alignmentDetails?.verdict?.replace(/_/g, ' ') || 'Alignment',
       badgeColor:
-        data.titleThumbnailAlignment && data.titleThumbnailAlignment < 40
+        data.titleThumbnailAlignment !== undefined && data.titleThumbnailAlignment < 40
           ? 'border-rose-500/40 text-rose-400 bg-rose-500/10'
           : 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10',
     },
@@ -372,7 +377,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                 onClick={() => setIsMobileSimulated((prev) => !prev)}
                 className="text-[11px] text-rose-400 hover:text-rose-300 font-medium underline"
               >
-                {isMobileSimulated ? 'Show standard size' : 'Simulate 140px phone size'}
+                {isMobileSimulated ? 'Show standard size' : 'Simulate 200px phone size'}
               </button>
             )}
           </div>
@@ -405,13 +410,13 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                       <div className="w-12 h-12 rounded-full border border-amber-300 bg-amber-400/20" />
                     </div>
                     <div className="mt-2 bg-slate-950/90 text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded border border-amber-400/60 shadow">
-                      Estimated Attention Area
+                      {t.fixedAttention}
                     </div>
                   </div>
 
                   {/* Informational Disclaimer Tag */}
                   <div className="absolute bottom-2 left-2 bg-slate-950/85 text-slate-300 text-[10px] px-2 py-1 rounded border border-slate-800">
-                    Heuristic attention estimate • Not measured eye tracking
+                    Illustration • Not measured eye tracking
                   </div>
                 </div>
               )}
@@ -427,7 +432,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                         Illustrative Text Zone
                       </span>
                       <span className="font-mono text-[10px] bg-slate-950/80 px-1.5 py-0.5 rounded">
-                        Score: {data.readability ?? 70}/100
+                        Score: {data.readability ?? '—'}/100
                       </span>
                     </div>
                     <p className="text-[10px] text-slate-200 line-clamp-2">
@@ -494,12 +499,12 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                     >
                       <Layers className="w-3.5 h-3.5" />
                       <span>
-                        Cognitive Load: {data.perceptionAnalysis?.cognitiveLoadVerdict || 'OPTIMAL'}
+                        Cognitive Load: {data.perceptionAnalysis?.cognitiveLoadVerdict || t.missingObservation}
                       </span>
                     </div>
 
                     <div className="bg-slate-950/90 text-slate-300 text-[10px] font-mono px-2 py-0.5 rounded border border-slate-700">
-                      Clarity Score: {data.clarity ?? 75}/100
+                      Clarity Score: {data.clarity ?? '—'}/100
                     </div>
                   </div>
 
@@ -523,7 +528,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                       </span>
                     </div>
                     <p className="text-[10px] text-slate-200">
-                      {data.faceExpressionFeedback || 'Facial cues stimulate viewer curiosity and emotional mirror neurons.'}
+                      {data.faceExpressionFeedback || t.missingObservation}
                     </p>
                   </div>
                 </div>
@@ -534,15 +539,15 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                 <div className="absolute inset-0 pointer-events-none p-4 flex flex-col justify-between">
                   <div
                     className={`inline-flex items-center space-x-1.5 self-start px-2.5 py-1 rounded-md text-[10px] font-bold border shadow ${
-                      data.titleThumbnailAlignment && data.titleThumbnailAlignment < 40
+                      data.titleThumbnailAlignment !== undefined && data.titleThumbnailAlignment < 40
                         ? 'bg-rose-950/95 text-rose-300 border-rose-500'
                         : 'bg-emerald-950/95 text-emerald-300 border-emerald-500'
                     }`}
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     <span>
-                      Title Synergy: {data.titleThumbnailAlignment ?? 85}/100 (
-                      {data.alignmentDetails?.verdict?.replace(/_/g, ' ') || 'ALIGNED'})
+                      Title Synergy: {data.titleThumbnailAlignment ?? '—'}/100 (
+                      {data.alignmentDetails?.verdict?.replace(/_/g, ' ') || t.missingObservation})
                     </span>
                   </div>
 
@@ -631,11 +636,11 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                     <span className="font-medium">Visual Impact Score:</span>
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg ${getScorePillStyle(
-                        data.visualImpact ?? 75,
+                        data.visualImpact,
                         false
                       )}`}
                     >
-                      <span className="font-mono font-black text-xs">{data.visualImpact ?? 75}</span>
+                      <span className="font-mono font-black text-xs">{data.visualImpact ?? '—'}</span>
                       <span className="text-[10px] font-bold opacity-70">/100</span>
                     </span>
                   </div>
@@ -654,18 +659,18 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                   <h3 className="font-bold text-white text-sm">Text & Typography Feedback</h3>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  {data.textOverlayFeedback || 'Clear text overlay helps communicate the video hook in rapid scrolling.'}
+                  {data.textOverlayFeedback || t.missingObservation}
                 </p>
                 <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs space-y-2">
                   <div className="flex justify-between items-center text-slate-400">
                     <span className="font-medium">Readability Score:</span>
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg ${getScorePillStyle(
-                        data.readability ?? 70,
+                        data.readability,
                         false
                       )}`}
                     >
-                      <span className="font-mono font-black text-xs">{data.readability ?? 70}</span>
+                      <span className="font-mono font-black text-xs">{data.readability ?? '—'}</span>
                       <span className="text-[10px] font-bold opacity-70">/100</span>
                     </span>
                   </div>
@@ -696,28 +701,24 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                   <h3 className="font-bold text-white text-sm">Estimated Visual Hierarchy & Scanpath</h3>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Viewers naturally trace high-contrast focal points before resolving secondary elements.
+                  The numbered guides are fixed examples. Any sequence below is a model estimate.
                 </p>
                 <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs mb-2">
                   <div className="flex justify-between items-center text-slate-400">
                     <span className="font-medium">Hierarchy Clarity:</span>
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg ${getScorePillStyle(
-                        data.clarity ?? 75,
+                        data.clarity,
                         false
                       )}`}
                     >
-                      <span className="font-mono font-black text-xs">{data.clarity ?? 75}</span>
+                      <span className="font-mono font-black text-xs">{data.clarity ?? '—'}</span>
                       <span className="text-[10px] font-bold opacity-70">/100</span>
                     </span>
                   </div>
                 </div>
                 <div className="space-y-2">
-                  {(data.perceptionAnalysis?.visualScanpath || [
-                    'Fixation 1: Primary high-contrast focal subject',
-                    'Fixation 2: Facial expression or key action item',
-                    'Fixation 3: Supporting text or contextual cues',
-                  ]).map((step, idx) => (
+                  {(data.perceptionAnalysis?.visualScanpath ?? []).map((step, idx) => (
                     <div
                       key={idx}
                       className="flex items-start space-x-2 bg-slate-950 p-2.5 rounded-lg border border-slate-800 text-xs text-slate-300"
@@ -746,18 +747,18 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                     <span className="font-medium">Clarity Score:</span>
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg ${getScorePillStyle(
-                        data.clarity ?? 75,
+                        data.clarity,
                         false
                       )}`}
                     >
-                      <span className="font-mono font-black text-xs">{data.clarity ?? 75}</span>
+                      <span className="font-mono font-black text-xs">{data.clarity ?? '—'}</span>
                       <span className="text-[10px] font-bold opacity-70">/100</span>
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-slate-400 pt-1 border-t border-slate-900">
                     <span>Load Verdict:</span>
                     <span className="font-bold text-amber-300 uppercase text-[11px] bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded">
-                      {data.perceptionAnalysis?.cognitiveLoadVerdict?.replace('_', ' ') || 'OPTIMAL'}
+                      {data.perceptionAnalysis?.cognitiveLoadVerdict?.replace('_', ' ') || t.missingObservation}
                     </span>
                   </div>
                 </div>
@@ -822,12 +823,12 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                     <span className="font-medium">Synergy Score:</span>
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg ${getScorePillStyle(
-                        data.titleThumbnailAlignment ?? 85,
+                        data.titleThumbnailAlignment,
                         false
                       )}`}
                     >
                       <span className="font-mono font-black text-xs">
-                        {data.titleThumbnailAlignment ?? 85}
+                        {data.titleThumbnailAlignment ?? '—'}
                       </span>
                       <span className="text-[10px] font-bold opacity-70">/100</span>
                     </span>
@@ -835,7 +836,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                   <div className="flex justify-between items-center text-slate-400 pt-1 border-t border-slate-900">
                     <span>Verdict:</span>
                     <span className="font-bold text-emerald-400 uppercase text-[11px] bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded">
-                      {data.alignmentDetails?.verdict?.replace(/_/g, ' ') || 'MATCH'}
+                      {data.alignmentDetails?.verdict?.replace(/_/g, ' ') || t.missingObservation}
                     </span>
                   </div>
                 </div>
@@ -874,7 +875,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
                   {data.mobileFeedVisibility ||
-                    '70%+ of YouTube views occur on mobile devices where thumbnails display at approximately 120-160px width.'}
+                    'Use the small preview to check whether the subject and text remain clear.'}
                 </p>
                 <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs space-y-1.5">
                   <div className="flex items-center space-x-1.5 text-amber-400 font-medium">

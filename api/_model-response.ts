@@ -44,7 +44,8 @@ export function validModelObject(value: unknown, schema: Shape = { type: Type.OB
 
 // Read the raw response before legacy defaults can create apparent observations.
 export function hasAnalysisObservation(data: Record<string, any>): boolean {
-  const text = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+  const text = (v: unknown) => typeof v === 'string' && v.trim().length > 0 &&
+    !/^\[?(?:unreadable|unclear|unknown|illegible|n\/a|\?+)\]?$/i.test(v.trim());
   const extraction = data.structuredExtraction;
   const evidence = [extraction?.ocrText, extraction?.visibleObjects,
     extraction?.numbersAndQuantities?.thumbnailNumbers, extraction?.brands?.thumbnailBrands,

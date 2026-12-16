@@ -1,4 +1,4 @@
-import { qaValuesDiffer } from '../src/utils/qa-values.js';
+import { mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { qaRuleKey } from '../src/utils/qa-identity.js';
 import { isEstimatedQaRegion } from '../src/utils/qa-regions.js';
 import { createHash } from 'node:crypto';
@@ -88,7 +88,7 @@ function modelRegion(item: Record<string, unknown>, ocrText: unknown) {
     if (!Array.isArray(ocrText)) return undefined;
     const visibleValue = canonical(region.visibleValue);
     const containsValue = ocrText.some(text =>
-      hasText(text) && canonical(text).match(/\d+(?:[.,]\d+)*/g)?.includes(visibleValue),
+      hasText(text) && mentionsQuantity(text, visibleValue),
     );
     if (!containsValue) return undefined;
   }
@@ -114,7 +114,8 @@ function comparison(
 
 function observedValues(values: unknown): string | undefined {
   if (!Array.isArray(values) || !values.every(hasText)) return undefined;
-  return [...new Set(values.map(canonical))].sort(compareText).join(', ');
+  return [...new Map(values.map(value => [canonical(value), value.trim()])).entries()]
+    .sort(([a], [b]) => compareText(a, b)).map(([, value]) => value).join(', ');
 }
 
 function extractComparisons(extraction: LegacyQaInput['structuredExtraction']): Candidate[] {
@@ -228,7 +229,7 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
 
   // One issue can be visible in several places. Keep the evidence regions, but leave
   // them out of the identity so moving or discovering a region does not create an issue.
-  const entries = (input.structuredExtraction?.confidenceLevel === 'low' ? [] : comparisons)
+  const entries = (input.structuredExtraction?.confidenceLevel?.trim().toLowerCase() === 'low' ? [] : comparisons)
     .filter(candidate => candidate.category !== 'language_mismatch' || hasOcr)
     .map(candidate => ({ candidate, key: JSON.stringify(candidate.evidence.map(({ region, ...item }) => evidenceKey(item))) }));
   entries.push(...findDirectiveConflicts(input.revisionPlan));

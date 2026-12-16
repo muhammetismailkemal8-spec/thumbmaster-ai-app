@@ -116,6 +116,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
             <p className="mt-2 text-4xl font-black text-white">{Number.isFinite(data.overallCtrScore) ? data.overallCtrScore : '—'}<span className="text-sm font-normal text-slate-400">/100</span></p>
             {data.ctrGrade && <p className="mt-2 text-sm font-semibold text-emerald-300">{t.gradeLabel}: {data.ctrGrade}</p>}
             <p className="mt-3 text-xs text-slate-400">{t.heuristicDisclaimer}</p>
+            {Boolean(data.defaultedScores?.length) && <p className="mt-2 text-xs text-amber-300">{t.partialScores}</p>}
           </div>
         </div>
       </div>

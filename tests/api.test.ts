@@ -876,7 +876,7 @@ test('analysis-driven prompt generation: directly executes diagnostic improvemen
 
 
 
-async function analyzeModelReply(t: TestContext, reply: string, hasImage = true) {
+async function analyzeModelReply(t: TestContext, reply: string, hasImage = true, videoTitle = 'I found 10 fossils') {
   const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
   const originalKey = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = 'test-key';
@@ -892,7 +892,7 @@ async function analyzeModelReply(t: TestContext, reply: string, hasImage = true)
     method: 'POST',
     ip: `2001:db8::${(++fixtureAddress).toString(16)}`,
     body: {
-      videoTitle: 'I found 10 fossils',
+      videoTitle,
       videoTopic: 'Field trip',
       imageBase64: hasImage ? `data:image/png;base64,${fixturePng}` : undefined,
     },
@@ -946,8 +946,8 @@ test('analysis characterizes score capping for a model contradiction', async (t)
 test('analysis leaves the text hook optional for a textless thumbnail', async (t) => {
   const { status, body } = await analyzeModelReply(t, '{"structuredExtraction":{"ocrText":[],"visibleObjects":["a chair"]}}');
   assert.equal(status, 200);
-  assert.equal(body.data.revisionPlan.addDirectives[0].targetElement, 'Directional Lighting & Edge Separation');
-  assert.equal(body.data.revisionPlan.addDirectives[0].suggestedText, '');
+  assert.deepEqual(body.data.revisionPlan.addDirectives, []);
+  assert.deepEqual(body.data.revisionPlan.removeDirectives, []);
 });
 
 test('analysis returns 502 for malformed JSON and logs only a fixed message', async (t) => {
@@ -1001,7 +1001,7 @@ test('QA does not turn textlessness into a finding', async (t) => {
       ...numericContradiction, type: 'language_mismatch', titleValue: 'English', thumbnailValue: 'French',
     }],
   }));
-  assert.equal(body.data.revisionPlan.addDirectives[0].targetElement, 'Directional Lighting & Edge Separation');
+  assert.deepEqual(body.data.revisionPlan.addDirectives, []);
   assert.deepEqual(body.data.qaFindings, []);
 });
 
@@ -1014,8 +1014,9 @@ test('QA excludes general fallbacks, fixed overlays and unsupported commentary',
       removeDirectives: [{ targetElement: 'Duration Badge', instruction: 'Clear the timestamp' }],
     },
   }));
-  assert.ok(body.data.revisionPlan.adjustDirectives.length > 0);
-  assert.ok(body.data.contradictions.length > 0);
+  assert.deepEqual(body.data.revisionPlan.adjustDirectives, []);
+  assert.deepEqual(body.data.contradictions, []);
+  assert.equal(body.data.isCapped, false);
   assert.deepEqual(body.data.qaFindings, []);
 });
 
@@ -2814,4 +2815,147 @@ test('protected QA branch works without Redis, counts retries and never applies 
   for (const i of [0, 1, 2]) assert.equal((await submit(i)).statusCode, 503);
   assert.equal(calls, 5);
   assert.equal(redis, 0);
+});
+
+test('QA compares model evidence consistently across the report, score cap and checklist', async t => {
+  const { getQaRevisionItems } = await import('../src/utils/qa-revisions.js');
+  for (const [type, titleValue, thumbnailValue, conflict] of [
+    ['numeric_conflict', '7', '5', true],
+    ['numeric_conflict', '1K', '1000', false],
+    ['numeric_conflict', '1,000,000', '1M', false],
+    ['numeric_conflict', '2,000,000', '1M', true],
+    ['numeric_conflict', '1500', '1.5K', false],
+    ['numeric_conflict', '7 kg', '5 min', false],
+    ['numeric_conflict', '7', '5?', false],
+    ['brand_conflict', 'Sony', 'Canon', true],
+    ['brand_conflict', 'YouTube', 'You Tube', false],
+    ['brand_conflict', 'Sony', 'Unreadable', false],
+    ['model_conflict', 'X-200', 'X200', false],
+    ['model_conflict', 'X-200', 'X-300', true],
+  ] as const) {
+    const { body, status } = await analyzeModelReply(t, JSON.stringify({
+      titleThumbnailAlignment: 98, structuredExtraction: { visibleObjects: ['a laptop'], ocrText: [thumbnailValue] },
+      contradictions: [{ type, severity: 'critical', titleValue, thumbnailValue, confidence: 'high',
+        description: 'The extracted values differ.' }],
+    }), true, titleValue + ' tools');
+    assert.equal(status, 200);
+    assert.equal(body.data.qaFindings.length, Number(conflict), thumbnailValue);
+    assert.equal(body.data.contradictions.length, Number(conflict));
+    assert.equal(body.data.titleThumbnailAlignment <= 20, conflict);
+    assert.equal(getQaRevisionItems(body.data.qaFindings).length, Number(conflict));
+  }
+});
+
+test('weak extraction does not silently cap the score or authorize an edit', async t => {
+  for (const confidenceLevel of ['low', 'LOW']) {
+    const { body } = await analyzeModelReply(t, JSON.stringify({
+      structuredExtraction: { ...numericExtraction, confidenceLevel },
+      contradictions: [numericContradiction], titleThumbnailAlignment: 92,
+    }));
+    assert.deepEqual(body.data.qaFindings, []);
+    assert.deepEqual(body.data.contradictions, []);
+    assert.equal(body.data.titleThumbnailAlignment, 92);
+  }
+});
+
+test('partial observations keep low scores on the specified scale without fabricated gaze or revisions', async t => {
+  const { body } = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: { visibleObjects: ['a lamp'] }, visualImpact: 8,
+  }));
+  assert.equal(body.data.visualImpact, 8);
+  assert.equal(body.data.defaultedScores.length, 4);
+  assert.deepEqual(body.data.perceptionAnalysis.visualScanpath, []);
+  assert.deepEqual(body.data.prioritizedImprovements, []);
+  assert.deepEqual(body.data.revisionPlan.adjustDirectives, []);
+  const markup = await renderAnalysisReport({ ...body.data, uploadedImage: '/lamp.png' });
+  assert.match(markup, /Partial assessment/);
+  assert.match(markup, /Fixed center guide/);
+  assert.doesNotMatch(markup, /Facial Salience|mirror neurons/);
+});
+
+test('analysis SDK separates image and bounded Turkish metadata, producing one grounded numeric edit', async t => {
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  const { getQaRevisionItems } = await import('../src/utils/qa-revisions.js');
+  const original = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'local-mock-only';
+  t.after(() => { if (original === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = original; });
+  let sent: any;
+  const upstream = t.mock.method(globalThis, 'fetch', async (_url: any, options: any) => {
+    sent = JSON.parse(options.body);
+    const text = JSON.stringify({
+      structuredExtraction: { ocrText: ['5 TOOLS'], detectedLanguage: {
+        titleLanguage: 'tr', thumbnailTextLanguage: 'en', hasMismatch: false,
+      }, numbersAndQuantities: { titleNumbers: ['7'], thumbnailNumbers: ['5'], hasConflict: true } },
+      contradictions: [{ ...numericContradiction, description: 'Different tool counts', titleValue: '7',
+        thumbnailValue: '5', thumbnailRegion: { ...modelThumbnailRegion, visibleValue: '5' } }],
+    });
+    return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  });
+  const videoTitle = '7 yapay zekâ aracı ' + 'a'.repeat(400);
+  const res = createResponse();
+  await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '192.0.2.172', body: {
+    videoTitle, videoTopic: 'Tools overview', videoContext: 'Context fixture',
+    imageBase64: 'data:image/png;base64,' + fixturePng,
+  } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(upstream.mock.calls.length, 1);
+  const parts = sent.contents[0].parts;
+  assert.equal(parts[0].inlineData.mimeType, 'image/png');
+  assert.ok(parts[0].inlineData.data === fixturePng);
+  const metadata = JSON.parse(parts.at(-1).text);
+  assert.equal(metadata.videoTitle, videoTitle.slice(0, 300));
+  assert.equal(metadata.videoContext, 'Context fixture');
+  assert.equal(metadata.videoTopic, 'Tools overview');
+  assert.doesNotMatch(JSON.stringify(sent.systemInstruction), /Context fixture|zekâ/);
+  const findings = (res.body as any).data.qaFindings;
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].evidence.find((e: any) => e.source === 'thumbnail').region.kind, 'estimated');
+  const [edit] = getQaRevisionItems(findings);
+  assert.deepEqual([edit.titleValue, edit.thumbnailValue], ['7', '5']);
+});
+
+test('analysis distinguishes provider access, capacity and outage without exposing provider messages', async t => {
+  const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
+  const original = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'local-mock-only';
+  t.after(() => { if (original === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = original; });
+  const logs: unknown[] = [];
+  for (const level of ['warn', 'error'] as const) t.mock.method(console, level, (...args) => logs.push(args));
+  let status = 0, calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return Response.json({ error: { code: status, message: 'PRIVATE_PROVIDER_SIGNAL' } }, { status });
+  });
+  for (const [http, code, count] of [[403, 'model_auth', 1], [429, 'provider_quota', 2], [503, 'model_unavailable', 2]] as const) {
+    status = http;
+    calls = 0;
+    const res = createResponse();
+    await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '2001:db8:1::' + http,
+      body: { videoTitle: 'Synthetic title', videoTopic: 'A topic' } }, res);
+    assert.equal(calls, count);
+    assert.equal(res.statusCode, http === 403 ? 502 : 503);
+    assert.equal((res.body as any).code, code);
+    assert.doesNotMatch(JSON.stringify([res.body, logs]), /PRIVATE_PROVIDER_SIGNAL/);
+  }
+});
+
+test('explicit OCR and title must independently support numeric findings and caps', async t => {
+  for (const [title, ocrText] of [['10 fossils', []], ['10 fossils', ['20?']], ['10 fossils', ['20K']],
+    ['10 fossils', ['10 fossils']], ['15 fossils', ['20 fossils']]] as const) {
+    const { body } = await analyzeModelReply(t, JSON.stringify({
+      structuredExtraction: { ...numericExtraction, ocrText, visibleObjects: ['a fossil'] },
+      contradictions: [numericContradiction], titleThumbnailAlignment: 95,
+    }), true, title);
+    assert.deepEqual(body.data.qaFindings, []);
+    assert.equal(body.data.isCapped, false);
+    assert.equal(body.data.alignmentDetails.alignmentScore, body.data.titleThumbnailAlignment);
+  }
+});
+
+test('an unreadable OCR placeholder is not a visual observation', async t => {
+  const { status, body } = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: { ocrText: ['[unreadable]', '???'] },
+  }));
+  assert.equal(status, 502);
+  assert.equal(body.code, 'insufficient_observations');
 });

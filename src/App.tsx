@@ -24,10 +24,13 @@ class ResultBoundary extends React.Component<React.PropsWithChildren<{ fallback:
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
+class AnalysisFailure extends Error {}
+
 export default function App() {
   const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<AppView>('app');
   const historyGeneration = useRef(0);
+  const analysisPending = useRef(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -135,21 +138,35 @@ export default function App() {
       console.warn('Received a non-JSON API response.');
     }
 
-    if (!response.ok) {
-      const errorMsg =
-        resData?.error ||
-        `Server returned an error (${response.status}: ${response.statusText || 'Error'}). Please try again.`;
-      throw new Error(errorMsg);
-    }
-
-    if (!resData || !resData.success) {
-      throw new Error(resData?.error || 'Invalid or missing data in server response.');
+    if (!response.ok || resData?.success !== true || !resData.data || typeof resData.data !== 'object' ||
+        Array.isArray(resData.data) || (resData.data.qaFindings != null && !Array.isArray(resData.data.qaFindings))) {
+      const messages = new Map([
+        ['insufficient_observations', 'There was too little visual evidence. Try a clearer thumbnail.'],
+        ['model_auth', 'AI service access is unavailable.'],
+        ['ai_configuration', 'AI analysis is not configured.'],
+        ['ai_disabled', 'AI analysis is temporarily disabled.'],
+        ['provider_quota', 'The AI provider is at capacity. Please try again later.'],
+        ['budget_unavailable', 'Analysis capacity is unavailable. Please try again later.'],
+      ]);
+      const fallback = new Map([
+        [400, 'Check your title, description and thumbnail format.'],
+        [413, 'This upload is too large. Try a smaller image.'],
+        [429, 'Analysis limit reached. Please try again later.'],
+        [502, 'The AI response was invalid. Please try again.'],
+        [503, 'AI analysis is temporarily unavailable. Please try again later.'],
+        [504, 'AI analysis timed out. Please try again.'],
+      ]);
+      throw new AnalysisFailure(messages.get(resData?.code) ?? fallback.get(response.status) ??
+        'Analysis failed. Please try again.');
     }
 
     return resData;
   };
 
   const handleFormSubmit = async (input: VideoInput) => {
+    if (analysisPending.current) return;
+    analysisPending.current = true;
+    setCurrentAnalysis(null);
     const generation = historyGeneration.current;
     setIsLoading(true);
     setErrorMessage(null);
@@ -195,8 +212,9 @@ export default function App() {
       setSavedAudits((prev) => [newAudit, ...prev]);
     } catch (err: any) {
       console.error('Thumbnail analysis failed.');
-      setErrorMessage(err.message || 'Server error occurred, please try again.');
+      if (historyGeneration.current === generation) setErrorMessage(err instanceof AnalysisFailure ? err.message : 'Analysis failed. Please try again.');
     } finally {
+      analysisPending.current = false;
       setIsLoading(false);
     }
   };
