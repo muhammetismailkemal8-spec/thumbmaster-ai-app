@@ -58,7 +58,8 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
       result.score = Math.round(score);
     if (['readability','visualFocus','clutter'].includes(category) && result.explanation &&
         valid(action, limits.description) && action.toLowerCase().includes(evidence.toLowerCase()) &&
-        !/\d|\b(?:add|remove|replace|delete|ctr|guarantee|better|attractive)\b/i.test(action) &&
+        !/\d/.test(action.toLowerCase().replace(evidence.toLowerCase(), '')) &&
+        !/\b(?:add|remove|replace|delete|ctr|guarantee|better|attractive)\b/i.test(action) &&
         /\b(enlarge|move|align|simplify|isolate|separate|dim|increase|reduce|brighten|darken)\b/i.test(action))
       result.action = action;
     const boxes = Array.isArray(regions) ? regions.filter(box => box?.category === category)

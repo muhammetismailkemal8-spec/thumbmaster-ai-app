@@ -94,3 +94,15 @@ test('region eval matches same-object boxes once and counts missed or invented o
   assert.equal(score.matchRate,1/3);
   assert.deepEqual(score.ious,[1]);
 });
+
+test('a quoted digit in OCR does not block a specific readability edit or permit invented amounts', () => {
+  const evidence = '5 AI TOOLS';
+  const edit = 'Enlarge “5 AI TOOLS” against the background.';
+  for (const action of [edit, 'Enlarge 5 AI TOOLS by 50%', 'Enlarge 15 AI TOOLS', 'Enlarge 5 AI TOOLS2']) {
+    const reviews = readVisualAssessments([{...row, category:'readability', status:'difficult', evidence,
+      explanation:'Small letters compete with background details.', action}], {ocrText:[evidence]});
+    const findings = getAnalyzeQaFindings({hasImage:true, reviews});
+    assert.ok(findings);
+    assert.deepEqual(smartPlan(findings,englishTranslations).map(item => item.action), action === edit ? [edit] : []);
+  }
+});

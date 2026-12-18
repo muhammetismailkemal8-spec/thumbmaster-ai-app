@@ -1541,7 +1541,7 @@ test('Viewer Instinct removes QA overlap and duplicate cues and limits suggestio
       { ...viewerCueFixtures[0], evidence: 'RAISED EYEBROWS!', kind: 'face' },
       { ...viewerCueFixtures[2], suggestion: 'increase_visibility' },
     ],
-  }));
+  }), true, 'Winning the Silver cup');
   assert.equal(reply.body.data.qaFindings.length, 1);
   assert.deepEqual(reply.body.data.viewerInstinct, [
     { ...viewerCueFixtures[0], suggestion: 'increase_visibility' },
@@ -2811,9 +2811,17 @@ test('protected QA branch works without Redis, counts retries and never applies 
   for (const i of [1, 2]) assert.equal((await submit(i)).statusCode, 403);
   assert.equal(calls, 0);
   invited = true;
+  const events: string[] = [];
+  t.mock.method(console, 'info', (line: string) => events.push(line));
   const first = await submit(0);
   assert.equal(first.statusCode, 200);
   assert.equal((first.body as any).quota.remaining, 3);
+  const [responseEvent, validated] = events.map(line => JSON.parse(line));
+  assert.equal(responseEvent.attempt, 2);
+  assert.equal(responseEvent.stage, 'gemini_response');
+  assert.deepEqual(validated, { operation: 'analyze-thumbnail', stage: 'analysis_validated',
+    acceptedRegions: 0, rejectedRegions: 0, missingScoreCount: 5, findingCount: 0, qaAvailable: true });
+  assert.doesNotMatch(events.join(''), /Sample|chair|fixture|Bearer|mock-only/);
   assert.ok(Array.isArray((first.body as any).data.qaFindings));
   for (const i of [1, 2]) assert.equal((await submit(i)).statusCode, 200);
   assert.equal((await submit(0)).statusCode, 429);
@@ -3222,4 +3230,63 @@ test('textless review preserves subject legibility only when the model supplied 
   assert.deepEqual(partial.body.data.missingScores, ['readability']);
   const markup = await renderAnalysisReport({ ...partial.body.data, uploadedImage: '/mountain.png' });
   assert.match(markup, /Ratings unavailable.*Readability/);
+});
+
+test('one product version difference yields one critical finding and one revision, not a second quantity edit', async t => {
+  const { getQaRevisionItems } = await import('../src/utils/qa-revisions.js');
+  const result = await analyzeModelReply(t, JSON.stringify({
+    titleThumbnailAlignment: 95,
+    structuredExtraction: { ocrText: ['iPhone 15 Review'],
+      numbersAndQuantities: { titleNumbers: ['16'], thumbnailNumbers: ['15'], hasConflict: true },
+      productModels: { titleModels: ['iPhone 16'], thumbnailModels: ['iPhone 15'], hasConflict: true } },
+    contradictions: [
+      { ...numericContradiction, titleValue: '16', thumbnailValue: '15', description: 'Versions differ' },
+      { ...numericContradiction, type: 'model_conflict', titleValue: 'iPhone 16', thumbnailValue: 'iPhone 15', description: 'Models differ' },
+    ],
+  }), true, 'iPhone 16 Full Review');
+  const data = result.body.data;
+  assert.deepEqual(data.qaFindings.map((f: any) => f.category), ['model_conflict']);
+  assert.equal(data.contradictions.length, 1);
+  assert.equal(data.titleThumbnailAlignment, 15);
+  assert.equal(getQaRevisionItems(data.qaFindings).length, 1);
+});
+
+test('unsupported model and brand claims cannot cap an unrelated textless desk report', async t => {
+  const { body } = await analyzeModelReply(t, JSON.stringify({
+    titleThumbnailAlignment: 88,
+    structuredExtraction: { visibleObjects: ['a desk'], ocrText: [],
+      brands: { titleBrands: ['Alpha'], thumbnailBrands: ['Beta'], hasConflict: true } },
+    contradictions: [{ ...numericContradiction, type: 'model_conflict', titleValue: 'Device 16', thumbnailValue: 'Device 15' }],
+  }), true, 'My Minimal Desk Setup');
+  assert.equal(body.data.titleThumbnailAlignment, 88);
+  assert.deepEqual(body.data.qaFindings, []);
+});
+
+test('verified product conflict does not swallow an independent count mismatch', async t => {
+  const { body } = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: { ocrText: ['5 cases for Device 15'],
+      productModels: { titleModels: ['Device 16'], thumbnailModels: ['Device 15'], hasConflict: true },
+      numbersAndQuantities: { titleNumbers: ['7'], thumbnailNumbers: ['5'], hasConflict: true } },
+  }), true, '7 cases for Device 16');
+  assert.deepEqual(body.data.qaFindings.map((f: any) => f.category).sort(), ['model_conflict', 'numeric_conflict']);
+});
+
+test('discarded contradictions cannot count as the only observation in a new analysis', async t => {
+  const { status, body } = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: { ocrText: [], visibleObjects: [] },
+    contradictions: [numericContradiction],
+  }));
+  assert.equal(status, 502);
+  assert.equal(body.code, 'insufficient_observations');
+});
+
+test('visible product evidence works without OCR and does not match a longer model number', async t => {
+  for (const [name, count] of [['Device 15', 1], ['Device 150', 0]] as const) {
+    const { body } = await analyzeModelReply(t, JSON.stringify({
+      structuredExtraction: { visibleObjects: [name] },
+      contradictions: [{ ...numericContradiction, type: 'model_conflict', titleValue: 'Device 16',
+        thumbnailValue: 'Device 15', description: 'Versions differ' }],
+    }), true, 'Review of Device 16');
+    assert.equal(body.data.qaFindings.length, count);
+  }
 });

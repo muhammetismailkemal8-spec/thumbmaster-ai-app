@@ -1,3 +1,4 @@
+import { filterProductEvidence } from './_product-evidence.js';
 import { geminiFailure, ResponseFailure } from './_gemini-errors.js';
 import { readVisualAssessments, visualInstruction, visualRegionSchema, visualSchema } from './_visual-assessments.js';
 import { compatibleQuantityContext, mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
@@ -1078,7 +1079,7 @@ export async function generateContentWithFallback(
       }
       const text = response.text?.trim();
       if (!text) throw new ResponseFailure('GEMINI_EMPTY_RESPONSE');
-      if (analysis && i > 0) console.info(JSON.stringify({
+      if (analysis && (i > 0 || isProtectedQaPreview())) console.info(JSON.stringify({
         operation: 'analyze-thumbnail', stage: 'gemini_response', model, attempt: i + 1,
         schemaVersion: useBaseSchema ? 'v2-compact-base' : 'v2-compact', durationMs: Date.now() - started,
       }));
@@ -1931,19 +1932,13 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     const parsed = parseAnalyzeModelResponse(resultText, analysisOptions.responseSchema);
     if (parsed.ok === false) return res.status(502).json(parsed.body);
     const parsedData = parsed.data;
+    const receivedRegions = Array.isArray(parsedData.visualRegions) ? parsedData.visualRegions.length : 0;
     parsedData.reportVersion = 2;
     const visualRows = Array.isArray(parsedData.visualAssessments) ? parsedData.visualAssessments : [];
     parsedData.visualAssessments = parsedImage ? readVisualAssessments(
       visualRows, parsedData.structuredExtraction, parsedData.visualRegions,
     ) : [];
     delete parsedData.visualRegions;
-    if (!hasAnalysisObservation(parsedData)) {
-      console.error(JSON.stringify({ operation: 'analyze-thumbnail', stage: 'insufficient_observations',
-        errorCode: 'GEMINI_RESPONSE_VALIDATION_FAILED' }));
-      return res.status(502).json({ success: false, code: 'insufficient_observations',
-        error: 'The model returned too little evidence to assess this thumbnail. Please try again.' });
-    }
-
     // ========================================================================
     // TRANSPARENT DETERMINISTIC HEURISTIC SCORING & CONTRADICTION ENGINE
     // ========================================================================
@@ -1997,6 +1992,14 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
           item.type !== 'numeric_conflict' || supported(item.titleValue, item.thumbnailValue));
       }
     }
+    filterProductEvidence(parsedData, videoTitle);
+    if (!hasAnalysisObservation(parsedData)) {
+      console.error(JSON.stringify({ operation: 'analyze-thumbnail', stage: 'insufficient_observations',
+        errorCode: 'GEMINI_RESPONSE_VALIDATION_FAILED' }));
+      return res.status(502).json({ success: false, code: 'insufficient_observations',
+        error: 'The model returned too little evidence to assess this thumbnail. Please try again.' });
+    }
+
     const modelContradictions = parsedData.contradictions;
     const legacyContradictions = Array.isArray(modelContradictions)
       ? modelContradictions.map(item => {
@@ -2239,6 +2242,15 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
       for (const e of finding.evidence) if (e.region && !accept(e.region)) delete e.region;
     }
     for (const review of parsedData.visualAssessments) review.regions = review.regions.filter(accept);
+    if (isProtectedQaPreview()) {
+      const acceptedRegions = parsedData.visualAssessments.reduce(
+        (total: number, review: { regions: unknown[] }) => total + review.regions.length, 0);
+      console.info(JSON.stringify({
+        operation: 'analyze-thumbnail', stage: 'analysis_validated',
+        acceptedRegions, rejectedRegions: Math.max(0, receivedRegions - acceptedRegions),
+        missingScoreCount: missing.size, findingCount: qaFindings.length, qaAvailable: adaptedQaFindings !== null,
+      }));
+    }
     const viewerInstinct = parsedImage
       ? normalizeViewerInstinct(parsedData.viewerInstinct, parsedData.structuredExtraction, qaFindings)
       : [];
