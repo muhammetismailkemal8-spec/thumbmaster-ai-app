@@ -1,3 +1,4 @@
+import { belongsTo } from '../utils/local-history';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ConceptResult, SavedAudit } from '../types';
 
@@ -7,8 +8,7 @@ export class ConceptRequestError extends Error {
   constructor(readonly code: ConceptErrorCode) { super(code); }
 }
 export function visibleAudits(audits: SavedAudit[], userId: string | null) {
-  // Legacy records remain local-device records. New account-owned concepts are isolated.
-  return audits.filter(audit => !audit.ownerUserId || audit.ownerUserId === userId);
+  return audits.filter(audit => belongsTo(audit,userId));
 }
 
 export function createConceptClient(
@@ -30,8 +30,9 @@ export function createConceptClient(
     if (!disposed) onIdentity(next);
   }
   const { data: { subscription } } = auth.onAuthStateChange((_event, session) => identity(session?.user.id ?? null));
+  const initialEpoch = epoch;
   const ready = auth.getSession().then(({ data, error }) => {
-    if (disposed) return;
+    if (disposed || epoch !== initialEpoch) return;
     if (error) throw new ConceptRequestError('auth_unavailable');
     identity(data.session?.user.id ?? null);
   }).catch(() => { throw new ConceptRequestError('auth_unavailable'); });

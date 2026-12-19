@@ -2653,8 +2653,9 @@ test('sign-out and account changes discard pending concepts and isolate new hist
   }
   const audits = [{ id: 'legacy' }, { id: 'private', ownerUserId: 'account-a' }] as import('../src/types.js').SavedAudit[];
   assert.deepEqual(visibleAudits(audits, null).map(a => a.id), ['legacy']);
-  assert.deepEqual(visibleAudits(audits, 'account-b').map(a => a.id), ['legacy']);
-  assert.equal(visibleAudits(audits, 'account-a').length, 2);
+  // Ownerless legacy records are visible only in device history after sign-out.
+  assert.deepEqual(visibleAudits(audits, 'account-b'), []);
+  assert.deepEqual(visibleAudits(audits, 'account-a').map(a=>a.id), ['private']);
   assert.equal(audits.length, 2);
 });
 
@@ -3432,4 +3433,25 @@ test('unresolvable V4 rows cannot turn five valid core scores into a complete an
   assert.equal(body.data.coverage.visual,0);
   assert.equal(body.data.visualAssessments.flatMap((r:any)=>r.regions).length,0);
   assert.equal(body.data.qaFindings.length,0);
+});
+
+test('device history updates never drop other owners, unknown rows or old records on a full store',async()=>{
+  const {updateHistory,historyKey}=await import('../src/utils/local-history.js');
+  const {saveRevisionProgress,readRevisionProgress}=await import('../src/utils/qa-revisions.js');
+  const map=new Map<string,string>();
+  const storage={getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>map.set(k,v),
+    removeItem:(k:string)=>map.delete(k)} as unknown as Storage;
+  const guest={id:'old'}, other={id:'b',ownerUserId:'second'};
+  storage.setItem(historyKey,JSON.stringify([guest,other,null]));
+  const audit={id:'a',ownerUserId:'first'} as import('../src/types.js').SavedAudit;
+  assert.throws(()=>updateHistory(storage,'second',{add:audit}));
+  updateHistory(storage,'first',{add:audit});
+  for(const id of ['a','b']) saveRevisionProgress(storage,id,[{findingId:'same',completed:true}]);
+  updateHistory(storage,'first',{remove:['a','b','old']});
+  assert.deepEqual(JSON.parse(map.get(historyKey)!),[guest,other,null]);
+  assert.equal(readRevisionProgress(storage,'a').length,0);
+  assert.equal(readRevisionProgress(storage,'b').length,1);
+  storage.setItem=()=>{throw new Error('quota')};
+  assert.throws(()=>updateHistory(storage,'first',{add:audit}));
+  assert.deepEqual(JSON.parse(map.get(historyKey)!),[guest,other,null]);
 });
