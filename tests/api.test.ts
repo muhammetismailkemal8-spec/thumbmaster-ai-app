@@ -3386,3 +3386,16 @@ test('an out-of-range rating cannot inflate the overall score and actual zero su
   assert.equal(body.data.overallCtrScore,undefined);
   assert.equal(body.data.coverage.core,4);
 });
+
+test('V4 report separates optional tests, supported strengths and technical edits from checkboxes',async t=>{
+  const {body}=await analyzeModelReply(t,JSON.stringify(casinoFixture()),true,'I Used AI to Cheat at a Casino');
+  const {measureThumbnail}=await import('../src/utils/thumbnail-measurements.js');
+  const technical=await measureThumbnail(new Blob([Uint8Array.of(255,216,255)]),'source_image',
+    async()=>({width:640,height:480,close(){}}));
+  const data={...body.data,uploadedImage:'/example.jpg',qaFindings:[...body.data.qaFindings,...technical.findings]};
+  const markup=await renderAnalysisReport(data);
+  for(const label of ['5 of 5 core ratings','6 of 6 visual categories rated','What works well','Optional experiments',
+    'Recommended improvements','Technical requirements','Test a tighter crop on spectator.']) assert.ok(markup.includes(label),label);
+  assert.equal(markup.match(/type="checkbox"/g)?.length,3);
+  assert.doesNotMatch(markup,/\[o[0-9]\]/);
+});

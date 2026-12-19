@@ -8,6 +8,10 @@ import { smartPlan, readRevisionProgress, saveRevisionProgress } from '../utils/
 export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan?: ReturnType<typeof smartPlan>; onRegion?: (f:QaFinding)=>void }> = ({ data, plan, onRegion }) => {
   const { t } = useLanguage();
   const items = plan ?? smartPlan(data.qaFindings,t);
+  const strengths = data.visualAssessments?.filter(r => r.intent === 'strength' && r.evidence && r.explanation) ?? [];
+  const experiments = data.visualAssessments?.filter(r => r.intent === 'experiment' && r.action && r.evidence && r.explanation) ?? [];
+  const section = (item: typeof items[number]) => item.finding.checkType === 'browser_image_measurement'
+    ? t.technicalHeading : item.severity === 'critical' ? t.criticalFixes : t.improvementsHeading;
   const [progress, setProgress] = useState<RevisionProgress[]>(() => {
     try {
       return data.id && typeof window !== 'undefined' ? readRevisionProgress(window.localStorage, data.id) : [];
@@ -56,6 +60,12 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
           </button>
         )}
       </div>
+      {strengths.length > 0 && <div className="space-y-1 text-sm text-emerald-200 break-words">
+        <h3 className="font-semibold">{t.strengthHeading}</h3>
+        {strengths.map(r => <p key={r.category}>{r.evidence} · {r.explanation}</p>)}
+      </div>}
+      {data.coverage?.visual === 6 && data.coverage.core === 5 && !data.qaFindingsUnavailable &&
+        !data.qaFindings?.some(f => f.severity === 'critical') && <p className="text-sm text-slate-300">{t.noCritical}</p>}
       {items.length === 0 ? (
         <p className="text-sm text-slate-300">{t.qaRevisionEmpty}</p>
       ) : (
@@ -64,8 +74,13 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
           <progress className="w-full h-2 accent-sky-400" aria-label={t.qaRevisionChecklist} value={completedCount} max={items.length}/>
           <p className="text-xs text-slate-400">{t.userMarked}</p>
           <ul className="space-y-2">
-            {items.map(({ findingId, severity, action, finding, id }) => (
+            {items.map(({ findingId, severity, action, finding, id }, index) => (
               <li key={id} data-finding-id={findingId} className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+                {(!index || section(items[index-1]) !== section(items[index])) &&
+                  <h3 className="mb-2 text-xs font-semibold text-sky-200">{section(items[index])}</h3>}
+                {finding.recommendedAction && <p className="text-xs break-words text-slate-300">
+                  {finding.evidence[0]?.value} · {finding.description}
+                </p>}
                 <label className="flex cursor-pointer items-start gap-3 text-sm text-slate-200">
                   <input type="checkbox" checked={completed.has(findingId)} onChange={() => toggle(findingId)} className="mt-1 h-4 w-4 shrink-0 accent-amber-400" />
                   <span className="min-w-0 break-words">{action}</span>
@@ -83,6 +98,12 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
           )}
         </>
       )}
+      {experiments.length > 0 && <div className="space-y-2 rounded-lg border border-slate-700 p-3 text-sm break-words">
+        <h3 className="font-semibold text-sky-200">{t.experimentsHeading}</h3>
+        <p className="text-xs text-slate-400">{t.experimentNote}</p>
+        {experiments.map(r => <div key={r.category}><p>{r.action}</p>
+          <p className="text-xs text-slate-300">{r.evidence} · {r.explanation}</p></div>)}
+      </div>}
     </section>
   );
 };

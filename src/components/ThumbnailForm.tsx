@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Upload, Sparkles, X, Flame } from 'lucide-react';
-import { QaFinding, VideoInput } from '../types';
-import { MAX_SOURCE_IMAGE_BYTES, MAX_UPLOAD_IMAGE_BYTES, measureThumbnail } from '../utils/thumbnail-measurements';
+import { VideoInput } from '../types';
+import { MAX_SOURCE_IMAGE_BYTES, MAX_UPLOAD_IMAGE_BYTES, measureThumbnail, sampleLuma } from '../utils/thumbnail-measurements';
 import { ImageMeasurementDetails } from './ImageMeasurementDetails';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -46,6 +46,7 @@ async function prepareImageForUpload(file: File) {
         return {
           dataUrl: await blobToDataUrl(blob),
           findings: [...source.findings, ...processed.findings],
+          luma: sampleLuma(canvas),
         };
       }
     }
@@ -85,7 +86,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
   const [videoContext, setVideoContext] = useState('');
   const [category, setCategory] = useState(t.catTech);
   const [targetAudience, setTargetAudience] = useState('General YouTube Audience');
-  const [preparedImage, setPreparedImage] = useState<{ dataUrl: string; findings: QaFinding[] }>();
+  const [preparedImage, setPreparedImage] = useState<Awaited<ReturnType<typeof prepareImageForUpload>>>();
   const thumbnailImage = preparedImage?.dataUrl ?? null;
   const uploadVersion = useRef(0);
 
@@ -337,6 +338,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
             <details className="rounded-lg border border-slate-800 p-3 text-sm">
               <summary className="cursor-pointer font-semibold text-slate-200">{t.qaImageChecks}</summary>
               <p className="my-2 text-xs text-slate-400">{t.qaImageChecksIndependent}</p>
+              {preparedImage.luma && <p className="mb-3 text-xs text-slate-300">{t.lumaSummary(preparedImage.luma)}</p>}
               <ul className="grid min-w-0 gap-3 sm:grid-cols-2">
                 {preparedImage.findings.map(finding => (
                   <li key={finding.id} className="min-w-0 rounded-lg bg-slate-950 p-3">

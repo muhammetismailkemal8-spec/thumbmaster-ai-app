@@ -183,6 +183,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
             {data.ctrGrade && <p className="mt-2 text-sm font-semibold text-emerald-300">{t.gradeLabel}: {data.ctrGrade}</p>}
               {data.isCapped && <p className="text-xs mt-2 text-amber-300">{t.weightedBase} {data.rawScore} → {t.finalScore} {data.overallCtrScore}</p>}
             </>}
+            {data.coverage && <p className="mt-2 text-xs text-sky-200">{t.scoreCoverage(data.coverage.core,data.coverage.visual)}</p>}
             <p className="mt-3 text-xs text-slate-400">{t.heuristicDisclaimer}</p>
             {Boolean(data.defaultedScores?.length) && <p className="mt-2 text-xs text-amber-300">{t.partialScores}</p>}
           </div>
@@ -498,7 +499,8 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
 
               {/* Verdict Badge */}
               {(() => {
-                const alignScore = data.titleThumbnailAlignment ?? data.titleSynergyScore ?? 50;
+                const alignScore = data.titleThumbnailAlignment ?? data.titleSynergyScore;
+                if (alignScore === undefined) return <span>{t.reviewStatus.unavailable}</span>;
                 const rawVerdict = data.alignmentDetails?.verdict || '';
                 const verdict = rawVerdict.toUpperCase();
 
@@ -508,7 +510,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
                 };
 
                 if (verdict.includes('PERFECT') || alignScore >= 90) {
-                  badgeConfig = { label: 'Flawless Synergy (90-100)', bg: 'bg-emerald-950/90 text-emerald-300 border-emerald-500/50' };
+                  badgeConfig = { label: 'High estimated alignment (90–100)', bg: 'bg-emerald-950/90 text-emerald-300 border-emerald-500/50' };
                 } else if (verdict.includes('COMPLEMENTARY') || verdict.includes('REPRESENTATIVE')) {
                   badgeConfig = { label: 'Complementary / Representative Moment (75-95)', bg: 'bg-teal-950/90 text-teal-300 border-teal-500/50' };
                 } else if (verdict.includes('STRONG') || alignScore >= 75) {
@@ -629,7 +631,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
                     <span>🔍 Structured Entity Cross-Reference</span>
                   </span>
                   <span className="text-[10px] font-mono text-slate-400">
-                    Confidence: {data.structuredExtraction.confidenceLevel || 'High'}
+                    Confidence: {data.structuredExtraction.confidenceLevel || t.reviewStatus.unavailable}
                   </span>
                 </div>
 

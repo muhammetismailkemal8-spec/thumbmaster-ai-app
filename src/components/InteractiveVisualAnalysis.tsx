@@ -45,7 +45,7 @@ const getScorePillStyle = (score: number | undefined, isActive: boolean) => {
   if (score >= 75) {
     return 'bg-sky-500/25 text-sky-300 border border-sky-400/60 shadow-[0_0_12px_rgba(14,165,233,0.35)] ring-1 ring-sky-400/40';
   }
-  if (score >= 50) {
+  if (score >= 60) {
     return 'bg-amber-500/25 text-amber-300 border border-amber-400/60 shadow-[0_0_12px_rgba(245,158,11,0.35)] ring-1 ring-amber-400/40';
   }
   return 'bg-rose-500/30 text-rose-200 border border-rose-400/70 shadow-[0_0_12px_rgba(244,63,94,0.4)] ring-1 ring-rose-400/50';
@@ -83,7 +83,10 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
       list.findIndex(r => r.x === region.x && r.y === region.y && r.width === region.width && r.height === region.height) === i);
   const category = (key: CategoryKey, icon: CategoryConfig['icon'], score?: number): CategoryConfig => {
     const review = reviews.find(item => item.category === key);
-    return { key, icon, label: t.visualNames[key],
+    const badge = (key === 'clutter' || key === 'emotionalImpact') && review?.score === undefined
+      ? review?.status === 'evaluated' ? t.reviewOnly : t.reviewStatus[review?.status ?? 'unavailable']
+      : undefined;
+    return { key, icon, label: t.visualNames[key], badge,
       score: score ?? review?.score };
   };
   const categories = [
@@ -99,11 +102,13 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
   const active = categories.find(item => item.key === selectedCategory);
   const status = selectedCategory === 'readability' && noText ? 'no_text' :
     assessment?.status ?? (active?.score === undefined ? 'unavailable' : 'evaluated');
+  const labels = assessment?.evidenceIds?.map(id => data.visualEvidence?.find(entry => entry.id === id)?.label).filter(Boolean);
+  const showConfidence = assessment && (status === 'evaluated' || status === 'difficult') && assessment.evidence;
   const feedback = {
     attention: data.perceptionAnalysis?.immediateGlanceImpression || data.perceptionAnalysis?.figureGroundSalience || data.summary,
     readability: data.textOverlayFeedback, visualFocus: data.perceptionAnalysis?.figureGroundSalience,
     clutter: data.perceptionAnalysis?.cognitiveLoadVerdict?.replaceAll('_',' '),
-    emotionalImpact: data.faceExpressionFeedback, titleMatch: data.alignmentDetails?.alignmentExplanation,
+    emotionalImpact: data.coverage ? undefined : data.faceExpressionFeedback, titleMatch: data.alignmentDetails?.alignmentExplanation,
     mobileView: data.mobileFeedVisibility, contradictions: data.capReason,
   };
 
@@ -162,13 +167,13 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
             </div>
             <div className="flex items-center space-x-3 text-[10px] font-mono">
               <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" /> 90+ Strong
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" /> 90+ A+
               </span>
               <span className="flex items-center gap-1.5 text-sky-400 font-bold">
-                <span className="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)]" /> 75+ Good
+                <span className="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)]" /> 75+ Strong
               </span>
               <span className="flex items-center gap-1.5 text-amber-400 font-bold">
-                <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]" /> &lt;75 Needs Work
+                <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]" /> &lt;75 Review
               </span>
             </div>
           </div>
@@ -222,7 +227,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
                     </span>
                   ) : cat.badge ? (
                     <span
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all shadow-sm ${
+                      className={`px-2.5 py-1 rounded-lg text-[10px] break-words max-w-full font-bold transition-all shadow-sm ${
                         isActive
                           ? 'bg-white text-rose-950 ring-2 ring-white/60 font-black'
                           : cat.key === 'contradictions'
@@ -301,16 +306,16 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
           <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-5 space-y-3 text-sm text-slate-300 break-words" aria-live="polite">
             {active && selectedCategory && <>
               <h3 className="text-white font-semibold">{active.label} {active.score !== undefined && <span className="float-right">{active.score}/100</span>}</h3>
-              {!mobile && selectedCategory !== 'contradictions' && <p className="text-xs text-sky-300">{t.reviewStatus[status]}{assessment && <> · {t.modelConfidence} · {assessment.confidence}</>}</p>}
+              {!mobile && selectedCategory !== 'contradictions' && <p className="text-xs text-sky-300">{active.score !== undefined && !showConfidence && status !== 'no_text' ? t.scoreOnly : t.reviewStatus[status]}{showConfidence && <> · {t.modelConfidence} · {assessment.confidence}</>}</p>}
               {status === 'no_text' && active.score !== undefined && <p>{t.subjectLegibility}</p>}
               {status === 'insufficient' && active.score !== undefined && <p>{t.overlayEvidenceMissing}</p>}
               {selectedCategory === 'clutter' && <p>{t.clutterMeaning}</p>}
-              {status !== 'no_text' && <p>{assessment?.explanation || feedback[selectedCategory]}</p>}
-              {assessment?.evidence && <p>{t.qaEvidence} · {assessment.evidence}</p>}
+              {status !== 'no_text' && <p>{assessment?.explanation || (!assessment && feedback[selectedCategory])}</p>}
+              {assessment?.evidence && <p>{t.qaEvidence} · {labels?.length ? labels.join(' · ') : assessment.evidence}</p>}
               {selectedCategory === 'readability' && Array.isArray(ocr) && !!ocr.length && <p>{t.qaEvidenceSources.thumbnail} · {ocr.join(' · ')}</p>}
               {selectedCategory === 'visualFocus' && data.perceptionAnalysis?.visualScanpath?.map((step,i) => <p key={i}>{step}</p>)}
               {regions.length ? <ol className="list-decimal pl-5 text-amber-200">
-                {regions.map((r,i) => <li key={i}>{r.evidence} · {t.qaEstimatedLocation}</li>)}
+                {regions.map((r,i) => <li key={i}>{r.evidence} · {t.qaEstimatedLocation} · {t.areaEstimate(r.width * r.height * 100)}</li>)}
               </ol> : <p className="text-xs text-slate-400">{t.noRegion}</p>}
               {mobile && <p>{t.guide}{!!regions.length && <> · {t.overlaps} {regions.filter(r => intersectionArea(r,badge)>0).length}</>}</p>}
             </>}
