@@ -223,3 +223,20 @@ test('legacy nested boxes keep their parent and duplicate rows count only actual
   assert.equal(diagnostics.assessmentIssues.DUPLICATE_ASSESSMENT_ROW,2);
   assert.equal(diagnostics.regionReasons.DUPLICATE_ASSESSMENT_ROW,1);
 });
+
+test('different export sizes keep both measurements but only one fix for the same failure',async()=>{
+  const original = await measure(960,540,'source_image');
+  const processed = await measure(640,360,'processed_image');
+  const groups = groupFindings([...processed,...original],true).filter(g=>g.finding.category==='image_dimensions');
+  assert.equal(groups.length,1);
+  assert.deepEqual(groups[0].items.map(i=>i.evidence[0].value),['960 × 540 px','640 × 360 px']);
+  const valid = await measure(1280,720,'source_image');
+  assert.equal(groupFindings([...processed,...valid],true).filter(g=>g.finding.category==='image_dimensions').length,2);
+});
+
+test('do not convert timestamps, dates, serial labels, roulette or spaced multipliers into counts',()=>{
+  for (const line of ['05:32','32:50','12/05/2026','Serial: 5','Rulet 5','Roulette #5','5 x faster','5 ?']) {
+    assert.equal(compatibleQuantityContext('7 Tools',[line],'7',line.includes('32')?'32':'5'),false,line);
+  }
+  assert.ok(compatibleQuantityContext('7 yapay zekâ aracı',['5','TOOLS'],'7','5'));
+});

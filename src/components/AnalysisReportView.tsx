@@ -52,8 +52,13 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
   const activeFinding = data.qaFindings?.find(finding => finding === selectedFinding);
   const activeRegions = imageReady ? getQaFindingRegions(activeFinding) : [];
 
-  const grouped = React.useMemo(() => groupFindings(data.qaFindings), [data.qaFindings]);
+  const grouped = React.useMemo(() => groupFindings(data.qaFindings,true), [data.qaFindings]);
   const plan = React.useMemo(() => smartPlan(data.qaFindings,t), [data.qaFindings,t]);
+  const strength = data.visualAssessments?.find(r => r.intent === 'strength' && r.evidence && r.explanation);
+  const topIssue = grouped.find(g => g.finding.severity === 'critical')?.finding ?? plan[0]?.finding ??
+    grouped.find(g => g.finding.severity === 'major')?.finding;
+  const firstEdit = plan.find(item => item.finding === topIssue);
+  const technical = plan.filter(item => item.finding.checkType === 'browser_image_measurement').length;
   const groups = qaStatusOrder.map(status => ({
     status, findings: grouped.filter(({finding}) => qaStatusBySeverity[finding.severity] === status),
   }));
@@ -81,7 +86,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
         </div>
         {!passed && <>
           <p className="text-slate-300">{pair ? t.valueMismatch(pair.thumbnailValue,pair.titleValue)
-            : measured ? items.map(f=>t.qaEvidenceSources[f.evidence[0].source]).join(' · ') + ' — ' + finding.evidence[0].value
+            : measured ? items.map(f=>t.qaEvidenceSources[f.evidence[0].source] + ' — ' + f.evidence[0].value).join(' · ')
             : finding.description !== label ? finding.description : impact}</p>
           {!pair && (measured || finding.description !== label) && <p className="text-xs text-slate-400">{impact}</p>}
           {edit && <p className="text-slate-200"><strong className="text-sky-300">{t.recommendedFix}</strong> · {edit.action}</p>}
@@ -184,10 +189,20 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
               {data.isCapped && <p className="text-xs mt-2 text-amber-300">{t.weightedBase} {data.rawScore} → {t.finalScore} {data.overallCtrScore}</p>}
             </>}
             {data.coverage && <p className="mt-2 text-xs text-sky-200">{t.scoreCoverage(data.coverage.core,data.coverage.visual)}</p>}
+            {data.analysisCompletion === 'partial' && <p className="mt-2 text-xs text-amber-300">{t.partialAnalysis}</p>}
+            {data.coverage?.core === 5 && <details className="mt-2 text-xs text-slate-300">
+              <summary className="cursor-pointer">{t.weights}</summary>{t.weightDetail}
+            </details>}
             <p className="mt-3 text-xs text-slate-400">{t.heuristicDisclaimer}</p>
             {Boolean(data.defaultedScores?.length) && <p className="mt-2 text-xs text-amber-300">{t.partialScores}</p>}
           </div>
         </div>
+        {data.coverage && (topIssue || strength) && <div className="relative mt-5 space-y-2 border-t border-slate-700 pt-4 text-sm text-slate-200 [overflow-wrap:anywhere]">
+          {strength && <p><strong className="text-emerald-300">{t.strengthHeading}</strong> · {strength.evidence} — {strength.explanation}</p>}
+          {topIssue && <p><strong className="text-amber-300">{t.needsWork}</strong> · {topIssue.description}</p>}
+          {firstEdit && <p><strong className="text-sky-300">{t.changeFirst}</strong> · {firstEdit.action}</p>}
+          {technical > 0 && <p className="text-xs text-slate-400">{t.technicalCount(technical)}</p>}
+        </div>}
       </div>
       <section ref={feed} tabIndex={-1} aria-label={t.previewFeedAction} className="my-8 scroll-mt-24 rounded-2xl focus-visible:outline-2 focus-visible:outline-sky-400">
         {data.uploadedImage && <YouTubeHomepagePreview thumbnailUrl={data.uploadedImage} videoTitle={data.videoTitle} channelName="Creator Studio" />}

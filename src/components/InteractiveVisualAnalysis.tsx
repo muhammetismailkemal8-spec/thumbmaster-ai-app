@@ -308,7 +308,8 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
               <h3 className="text-white font-semibold">{active.label} {active.score !== undefined && <span className="float-right">{active.score}/100</span>}</h3>
               {!mobile && selectedCategory !== 'contradictions' && <p className="text-xs text-sky-300">{active.score !== undefined && !showConfidence && status !== 'no_text' ? t.scoreOnly : t.reviewStatus[status]}{showConfidence && <> · {t.modelConfidence} · {assessment.confidence}</>}</p>}
               {status === 'no_text' && active.score !== undefined && <p>{t.subjectLegibility}</p>}
-              {status === 'insufficient' && active.score !== undefined && <p>{t.overlayEvidenceMissing}</p>}
+              {assessment?.partialEvidence && <p>{t.partialEvidence}</p>}
+              {!assessment?.partialEvidence && status === 'insufficient' && active.score !== undefined && <p>{t.overlayEvidenceMissing}</p>}
               {selectedCategory === 'clutter' && <p>{t.clutterMeaning}</p>}
               {status !== 'no_text' && <p>{assessment?.explanation || (!assessment && feedback[selectedCategory])}</p>}
               {assessment?.evidence && <p>{t.qaEvidence} · {labels?.length ? labels.join(' · ') : assessment.evidence}</p>}

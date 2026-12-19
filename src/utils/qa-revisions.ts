@@ -89,7 +89,7 @@ export function clearSavedThumbnailHistory(storage: Pick<Storage, 'length' | 'ke
 export function smartPlan(findings: QaFinding[] = [], t: typeof englishTranslations) {
   const edits = getQaRevisionItems(findings);
   const design = ['readability','visualFocus','clutter','attention','emotionalImpact','titleMatch'];
-  return groupFindings(findings).flatMap(({finding}) => {
+  return groupFindings(findings,true).flatMap(({finding}) => {
     if (finding.action === 'NO_CHANGE' || !['critical','major'].includes(finding.severity)) return [];
     const comparison = edits.find(e => e.findingId === finding.id);
     const index = design.indexOf(finding.category);

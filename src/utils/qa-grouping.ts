@@ -1,10 +1,10 @@
 import type { QaFinding } from '../types.js';
 
-export function groupFindings(findings: readonly QaFinding[] = []) {
+export function groupFindings(findings: readonly QaFinding[] = [], byIssue = false) {
   const groups = new Map<string, QaFinding[]>();
   for (const finding of findings) {
     const key = finding.checkType === 'browser_image_measurement' && finding.measurement && finding.evidence[0]
-      ? JSON.stringify([finding.category, finding.severity, finding.action, finding.evidence[0].value,
+      ? JSON.stringify([finding.category, finding.severity, finding.action, byIssue && finding.severity !== 'passed' ? null : finding.evidence[0].value,
           finding.measurement.rule, finding.measurement.threshold])
       : finding.id;
     const group = groups.get(key) ?? [];

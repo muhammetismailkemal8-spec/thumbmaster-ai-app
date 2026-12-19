@@ -8,7 +8,8 @@ import { smartPlan, readRevisionProgress, saveRevisionProgress } from '../utils/
 export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan?: ReturnType<typeof smartPlan>; onRegion?: (f:QaFinding)=>void }> = ({ data, plan, onRegion }) => {
   const { t } = useLanguage();
   const items = plan ?? smartPlan(data.qaFindings,t);
-  const strengths = data.visualAssessments?.filter(r => r.intent === 'strength' && r.evidence && r.explanation) ?? [];
+  const strengths = (data.visualAssessments?.filter(r => r.intent === 'strength' && r.evidence && r.explanation) ?? [])
+    .slice(data.coverage ? 1 : 0);
   const experiments = data.visualAssessments?.filter(r => r.intent === 'experiment' && r.action && r.evidence && r.explanation) ?? [];
   const section = (item: typeof items[number]) => item.finding.checkType === 'browser_image_measurement'
     ? t.technicalHeading : item.severity === 'critical' ? t.criticalFixes : t.improvementsHeading;
@@ -19,6 +20,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
       return [];
     }
   });
+  const [storageError, setStorageError] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const completed = new Set(progress.filter(item => item.completed).map(item => item.findingId));
   const completedCount = items.filter(item => completed.has(item.findingId)).length;
@@ -33,7 +35,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
     try {
       if (data.id) saveRevisionProgress(window.localStorage, data.id, next);
     } catch {
-      // Keep the current session's checkbox state when storage is unavailable.
+      setStorageError(true);
     }
   };
 
@@ -60,11 +62,12 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
           </button>
         )}
       </div>
+      {storageError && <p role="status" className="text-sm text-amber-300">{t.progressWarning}</p>}
       {strengths.length > 0 && <div className="space-y-1 text-sm text-emerald-200 break-words">
         <h3 className="font-semibold">{t.strengthHeading}</h3>
         {strengths.map(r => <p key={r.category}>{r.evidence} · {r.explanation}</p>)}
       </div>}
-      {data.coverage?.visual === 6 && data.coverage.core === 5 && !data.qaFindingsUnavailable &&
+      {(data.analysisCompletion === 'complete' || (data.coverage?.visual === 6 && data.coverage.core === 5)) && !data.qaFindingsUnavailable &&
         !data.qaFindings?.some(f => f.severity === 'critical') && <p className="text-sm text-slate-300">{t.noCritical}</p>}
       {items.length === 0 ? (
         <p className="text-sm text-slate-300">{t.qaRevisionEmpty}</p>
