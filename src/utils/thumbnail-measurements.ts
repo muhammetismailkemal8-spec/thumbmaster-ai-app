@@ -72,3 +72,32 @@ export async function measureThumbnail<T extends DecodedImage = ImageBitmap>(
     ],
   };
 }
+
+// Percentiles of sampled sRGB luma, not WCAG contrast or a design score.
+export function lumaPercentiles(pixels: Uint8ClampedArray) {
+  if (!pixels.length || pixels.length % 4) return;
+  const bins = new Uint32Array(256);
+  for (let i=0; i<pixels.length; i+=4) {
+    bins[Math.round(.2126*pixels[i] + .7152*pixels[i+1] + .0722*pixels[i+2])]++;
+  }
+  function percentile(p: number) {
+    let sum = 0;
+    return bins.findIndex(n => (sum += n) >= p * pixels.length / 4);
+  }
+  return { p10: percentile(.1), median: percentile(.5), p90: percentile(.9) };
+}
+
+export function sampleLuma(source: HTMLCanvasElement) {
+  try {
+    const surface = document.createElement('canvas');
+    const scale = Math.min(1,128/Math.max(source.width,source.height));
+    surface.width = Math.max(1,Math.round(scale*source.width));
+    surface.height = Math.max(1,Math.round(scale*source.height));
+    const ctx = surface.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(source,0,0,surface.width,surface.height);
+    return lumaPercentiles(ctx.getImageData(0,0,surface.width,surface.height).data);
+  } catch {
+    return undefined;
+  }
+}

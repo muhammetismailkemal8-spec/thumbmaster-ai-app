@@ -1,3 +1,4 @@
+import { evidenceDiagnostics, evidenceIndex } from './_visual-evidence.js';
 import { filterProductEvidence } from './_product-evidence.js';
 import { geminiFailure, ResponseFailure } from './_gemini-errors.js';
 import { categoryDiagnostics, visualCategory, readVisualAssessments, regionRejectionCounts, visualInstruction, visualRegionSchema, visualSchema } from './_visual-assessments.js';
@@ -7,7 +8,7 @@ import { matchesImageContainer } from './_image-structure.js';
 import { hasAnalysisObservation, modelResponseFitsBudget, validModelObject } from './_model-response.js';
 import { isIP } from 'node:net';
 import { normalizeViewerInstinct } from '../src/utils/viewer-instinct.js';
-import { VISUAL_LIMITS, VIEWER_INSTINCT_KINDS } from '../src/types.js';
+import { VISUAL_KEYS, type VisualAssessment, VISUAL_LIMITS, VIEWER_INSTINCT_KINDS } from '../src/types.js';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAnalyzeQaFindings } from './qa-findings.js';
@@ -513,6 +514,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   titleThumbnailAlignment: number;
   overallScore: number;
   rawWeightedScore: number;
+  scoringRuleCount: number;
   isCapped: boolean;
   appliedCap: number | null;
   capReason: string | null;
@@ -728,6 +730,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   let capReason: string | null = null;
   let hasDirectContradiction = false;
 
+  const scoringRules = new Set<string>();
   for (const c of contradictions) {
     if (c.type === 'topic_mismatch') {
       alignmentCap = Math.min(alignmentCap, 15);
@@ -782,7 +785,8 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
       if (!capReason) {
         capReason = 'Language mismatch: Thumbnail text creates an unnecessary barrier for the target audience.';
       }
-    }
+    } else continue;
+    scoringRules.add(c.type);
   }
 
   // Apply alignment cap
@@ -863,6 +867,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
     titleThumbnailAlignment,
     overallScore,
     rawWeightedScore,
+    scoringRuleCount: scoringRules.size,
     isCapped,
     appliedCap,
     capReason,
@@ -1080,8 +1085,8 @@ export async function generateContentWithFallback(
       const text = response.text?.trim();
       if (!text) throw new ResponseFailure('GEMINI_EMPTY_RESPONSE');
       if (analysis && (i > 0 || isProtectedQaPreview())) console.info(JSON.stringify({
-        operation: 'analyze-thumbnail', stage: 'gemini_response', model, attempt: i + 1,
-        schemaVersion: useBaseSchema ? 'v2-compact-base' : 'v2-compact', durationMs: Date.now() - started,
+        operation: 'analyze-thumbnail', stage: 'gemini_response', model, attempt: i + 1, fallbackUsed: i > 0,
+        schemaVersion: useBaseSchema ? 'v4-base' : 'v4-indexed', durationMs: Date.now() - started,
       }));
       return text;
     } catch (err) {
@@ -1096,7 +1101,7 @@ export async function generateContentWithFallback(
         operation: analysis ? 'analyze-thumbnail' : 'generate-thumbnail-concept',
         stage: err instanceof ResponseFailure ? 'gemini_response' : 'gemini_request',
         model, attempt: i + 1, ...failure, durationMs: Date.now() - started,
-        schemaVersion: analysis ? (useBaseSchema ? 'v2-compact-base' : 'v2-compact') : 'concept',
+        schemaVersion: analysis ? (useBaseSchema ? 'v4-base' : 'v4-indexed') : 'concept',
         schemaBytes: config.responseSchema ? Buffer.byteLength(JSON.stringify(config.responseSchema)) : undefined,
         fallback: narrow ? 'base_schema' : retry ? 'next_model' : 'none',
       }));
@@ -1341,6 +1346,7 @@ Score strictly using these 5 heuristic categories:
 3. curiosity (20% weight): Story intrigue, unanswered question, or emotional hook without deceptive clickbait.
 4. clarity (15% weight): Uncluttered composition, clear focal hierarchy, instant scene comprehension.
 5. titleThumbnailAlignment (30% weight): Thematic synergy and complementary storytelling (capped if direct conflict detected).
+- Use the grade bands 0–49 F, 50–59 D, 60–69 C, 70–79 B, 80–89 A, 90–100 A+. Reserve 95–100 for exceptional results justified by specific evidence. Evaluate professional work critically and identify strengths even in weak designs. Do not predict actual CTR or claim knowledge of unseen footage.
 - Avoid double-counting: Do not deduct points for the same single observation across multiple categories.
 - Do NOT inflate scores simply because a famous creator is shown. Grade on defensible visual design properties.
 - The overall assessment score is calculated deterministically as:
@@ -1370,20 +1376,7 @@ Keep each explanation to one short sentence. Use empty lists for unsupported edi
 
 REQUIRED ACTIONABLE DESIGN REVISION PLAN (revisionPlan):
 Include only necessary, evidence-backed edits in revisionPlan. Leave unsupported lists empty.
-Carefully inspect the original uploaded thumbnail image across 5 critical dimensions:
-1. OCR TEXT & COPYWRITING:
-   - What exact text/words are visible in the thumbnail?
-   - If NO text exists, keep it text-free unless a specific comprehension problem justifies a change.
-   - If text IS present: Check if it redundantly repeats the video title. If redundant, instruct to remove or replace with a curiosity-inducing hook. Check font legibility on small screens.
-2. YOUTUBE BOTTOM-RIGHT TIMESTAMP DEAD ZONE:
-   - The YouTube mobile & desktop player overlays a duration timestamp badge (e.g., '12:48') over the BOTTOM-RIGHT CORNER.
-   - Detect if any human face, crucial text, or key storytelling detail is positioned in the bottom-right 20% area. If so, immediately issue a 'removeDirectives' or 'adjustDirectives' to move or clear that corner!
-3. BACKGROUND CLUTTER & COMPETING NOISE:
-   - Detect distracting background noise, unnecessary extra people, competing colors, or messy textures. Issue specific 'removeDirectives' to delete, blur, or desaturate background elements so the primary subject pops.
-4. FACIAL EXPRESSION & EMOTIONAL INTENSITY:
-   - Is the facial expression authentic, heightened, and relevant to the video stakes? If neutral, flat, or mismatched, issue an 'adjustDirectives' detailing the exact emotional expression to composite or capture.
-5. LIGHTING, CONTRAST & OUTLINE ENHANCEMENTS:
-   - Only if visible separation is poor, suggest directional rim lighting, drop shadow behind text, or subtle subject contouring to prevent mobile camouflage.
+Check at feed size. Preserve intentional repetition and textless designs. Never force faces, arrows, expressions or contrast changes. Distinguish a simulated duration badge risk from actual occlusion. Describe competing details only when hierarchy suffers. Do not repeat a design suggestion across fields.
 
 Format this into 'revisionPlan' with:
 - addDirectives: concrete list of things to ADD (targetElement, instruction, suggestedText, placement, impactReason)
@@ -1615,7 +1608,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
                 },
                 alignmentScore: {
                   type: Type.NUMBER,
-                  description: 'Alignment score strictly 0-100 (0-25 if contradictory/unrelated, 70-90 for representative moment, 80-100 for complementary)',
+                  description: 'Rate visible support for the specific title promise (0-100). Uncertainty and partial support matter.',
                 },
                 alignmentExplanation: {
                   type: Type.STRING,
@@ -1642,7 +1635,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
               ],
             },
             visualImpact: { type: Type.NUMBER, description: 'Visual punch, lighting, contrast, subject separation score (0-100)' },
-            readability: { type: Type.NUMBER, description: 'Readability score (0-100). If no text overlay, evaluate visual subject clarity (80-95 if clear).' },
+            readability: { type: Type.NUMBER, description: 'Readability score (0-100). If no text overlay, evaluate small-size subject clarity without a default.' },
             curiosity: { type: Type.NUMBER, description: 'Curiosity gap and intrigue score (0-100)' },
             clarity: { type: Type.NUMBER, description: 'Clarity and composition simplicity score (0-100)' },
             titleThumbnailAlignment: { type: Type.NUMBER, description: 'Title-thumbnail complementary alignment score (0-100)' },
@@ -1934,14 +1927,21 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     const parsedData = parsed.data;
     const regionRejections = regionRejectionCounts();
     const categoryChecks = categoryDiagnostics();
+    const evidenceChecks = evidenceDiagnostics();
+    const index = evidenceIndex(parsedImage ? parsedData.structuredExtraction : undefined);
+    delete parsedData.visualEvidence;
+    delete parsedData.qaFindingsUnavailable;
     parsedData.reportVersion = 2;
     const visualRows = Array.isArray(parsedData.visualAssessments) ? parsedData.visualAssessments : [];
     const receivedRegions = Array.isArray(parsedData.visualRegions) ? parsedData.visualRegions.length :
       visualRows.reduce((total: number, row: any) => total + (Array.isArray(row?.boxes) ? row.boxes.length : 0), 0);
     if (!parsedImage) regionRejections.EVIDENCE_MISMATCH = receivedRegions;
     parsedData.visualAssessments = parsedImage ? readVisualAssessments(
-      visualRows, parsedData.structuredExtraction, parsedData.visualRegions, regionRejections, categoryChecks,
+      visualRows, parsedData.structuredExtraction, parsedData.visualRegions, regionRejections, categoryChecks, evidenceChecks, index,
     ) : [];
+    const referenced = new Set(parsedData.visualAssessments.flatMap((r: VisualAssessment) =>
+      r.evidence ? r.evidenceIds ?? [] : []));
+    if (referenced.size) parsedData.visualEvidence = [...index.entries.values()].filter(e => referenced.has(e.id));
     delete parsedData.visualRegions;
     // ========================================================================
     // TRANSPARENT DETERMINISTIC HEURISTIC SCORING & CONTRADICTION ENGINE
@@ -1961,7 +1961,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     const fields: Record<string, string> = {
       attention: 'visualImpact', readability: 'readability', visualFocus: 'clarity', titleMatch: 'titleThumbnailAlignment',
     };
-    const missing = new Set(Object.entries(inputs).filter(([,v]) => !Number.isFinite(v)).map(([k]) => k));
+    const missing = new Set(Object.entries(inputs).filter(([,v]) => !Number.isFinite(v) || v < 0 || v > 100).map(([k]) => k));
     // A rejected optional evidence quote suppresses an overlay, not a separate
     // root score. Respect explicit abstentions and never fill a missing score.
     for (const review of parsedData.visualAssessments) {
@@ -2250,12 +2250,43 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
       review.regions = review.regions.filter(accept);
       regionRejections.REGION_LIMIT_EXCEEDED += before - review.regions.length;
     }
+    const reviews: VisualAssessment[] = parsedData.visualAssessments;
+    const missingVisual = VISUAL_KEYS.filter(key => !reviews.some(r => r.category === key &&
+      (r.status === 'evaluated' || r.status === 'difficult') && r.evidence &&
+      (key === 'clutter' || key === 'emotionalImpact' ? r.score !== undefined : !missing.has(fields[key]))));
+    parsedData.coverage = { core: Object.keys(inputs).length - missing.size,
+      visual: VISUAL_KEYS.length - missingVisual.length, missingVisual };
+    // Optional tests are not findings or mandatory edits. Prefer a supported correction
+    // if two rows propose different changes for the same primary target.
+    const proposed = visualRows.filter((r: any) => typeof r?.action === 'string' && r.action.trim()).length;
+    const planned = qaFindings.filter(f => f.recommendedAction).length;
+    const targets = new Set(qaFindings.flatMap(f => f.evidence.map(e => e.value.toLowerCase().trim())));
+    const actions = new Set(qaFindings.map(f => f.recommendedAction?.toLowerCase().trim()));
+    let experiments = 0;
+    for (const review of reviews) {
+      if (!review.action || !review.evidence) continue;
+      const key = review.evidence.toLowerCase().trim();
+      if (review.intent === 'experiment' && !targets.has(key) && !actions.has(review.action.toLowerCase().trim()) &&
+          experiments + qaFindings.length < VISUAL_LIMITS.actions) {
+        actions.add(review.action.toLowerCase().trim());
+        targets.add(key);
+        experiments++;
+      } else if (review.intent === 'experiment' || !qaFindings.some(f => f.recommendedAction === review.action)) {
+        delete review.action;
+        delete review.intent;
+      }
+    }
     if (isProtectedQaPreview()) {
       const acceptedRegions = parsedData.visualAssessments.reduce(
         (total: number, review: { regions: unknown[] }) => total + review.regions.length, 0);
       console.info(JSON.stringify({
         operation: 'analyze-thumbnail', stage: 'analysis_validated',
-        receivedRegions, categoryChecks,
+        receivedRegions, categoryChecks, evidenceChecks,
+        availableCoreScores: parsedData.coverage.core, availableVisualAssessments: parsedData.coverage.visual,
+        missingVisual, missingCore: [...missing],
+        generatedRecommendations: planned + experiments, visualEdits: planned, optionalExperiments: experiments,
+        rejectedRecommendations: Math.max(0, proposed - planned - experiments),
+        scoringRuleCount: consistencyResult.scoringRuleCount,
         assessmentCategories: parsedData.visualAssessments.map((r: { category: string }) => r.category),
         acceptedRegions, rejectedRegions: Object.values(regionRejections).reduce((sum, n) => sum + n, 0), regionRejections,
         missingScoreCount: missing.size, findingCount: qaFindings.length, qaAvailable: adaptedQaFindings !== null,

@@ -1,11 +1,14 @@
+import { evidenceIndex, evidenceDiagnostics, resolveReferences } from './_visual-evidence.js';
 import { Type } from '@google/genai';
-import { VISUAL_KEYS, VISUAL_LIMITS as limits, type VisualAssessment } from '../src/types.js';
+import { VISUAL_KEYS, VISUAL_LIMITS as limits, type VisualAssessment, type VisualEvidence } from '../src/types.js';
 import { fromGeminiBox } from '../src/utils/qa-regions.js';
 
 export const visualInstruction = `
-Use only these exact category keys in visualAssessments and visualRegions: ${VISUAL_KEYS.join(', ')}. Give one independent assessment per applicable category, never conflicting duplicates. Quote one exact visibleObjects or ocrText entry as evidence. Use at most ${limits.description} characters of explanation per category. Do not invent faces or expressions. If uncertain, omit score and regions. Never give a numeric contrast ratio or claim eye tracking.
-attention: dominant subject or text, color separation and layout. readability: visible text legibility at small size, mark difficult or no_text when appropriate. visualFocus: subject separation and hierarchy. clutter: competing details, crowding and negative space (higher means cleaner). emotionalImpact: emotional storytelling for this niche, independent of curiosity, faces optional. titleMatch: promise vs observed evidence. Only score clutter and emotionalImpact independently (0–100); use existing root scores for other categories. Only when needed, suggest one specific action for readability, visualFocus or clutter.
-Optional top-level visualRegions (separate from visualAssessments): at most ${limits.regions} total. Never emit a region without a corresponding assessment. Copy its exact category key and quote exact visible evidence (max ${limits.evidence} characters) and return box_2d [ymin,xmin,ymax,xmax] scaled 0–1000 on the full supplied JPEG. Omit uncertain locations. Never mark an abstract claim. Limit all edits to ${limits.actions}. Compare numbers only within the same semantic role and units. Do not equate years, multipliers, versions and item counts.`;
+Observe the image before using metadata. In structuredExtraction list primary then secondary visibleObjects (distinct instances separately, short specific labels) and legible ocrText (exact lines). Their zero-based positions define IDs: o0 = first object, o1 = second, t0 = first text. Reuse IDs across categories. Never infer image text from the title.
+Use only these keys in visualAssessments and visualRegions: ${VISUAL_KEYS.join(', ')}. One independent row per applicable category. For each evaluation give unique evidenceIds (primary first), confidence and a short explanation of the visible relationship (max ${limits.description} characters). Abstain when uncertain.
+attention: dominance and competing cues including arrows. readability: small-screen text, occlusion and separation, t IDs only, difficult or no_text if appropriate. visualFocus: foreground hierarchy and instant message. clutter: score organization and negative space, not object count (higher is cleaner). emotionalImpact: score narrative tension or surprise in context, no face required. titleMatch: distinguish full, partial, uncertain or contradictory support. No contradiction alone does not imply a perfect match. Supply independent scores for clutter and emotionalImpact when grounded. Never copy clarity or curiosity.
+Use intent strength for concrete successes. Only suggest an action for a visible issue (improve) or a distinct optional A/B alternative (experiment), with the purpose in explanation. In action refer to cited targets as [o0] or [t0] using the actual IDs. No generic changes, promises or arbitrary numbers. At most ${limits.actions} edits.
+Optional visualRegions: at most ${limits.regions} total. Each must copy a row category and ONE of its evidenceIds as evidenceId. box_2d is [ymin,xmin,ymax,xmax] in 0–1000 on the full JPEG. Omit uncertain boxes. No eye tracking or measured contrast claims.`;
 
 const str = { type: Type.STRING };
 const categorySchema = { ...str, enum: [...VISUAL_KEYS] };
@@ -15,7 +18,7 @@ export const visualSchema = {
     category: categorySchema,
     status: { ...str, enum: ['evaluated','no_text','difficult','not_applicable','insufficient'] },
     confidence: { ...str, enum: ['low','medium','high'] },
-    evidence: str, explanation: str, score: { type: Type.NUMBER }, action: str,
+    evidenceIds: { type: Type.ARRAY, items: str }, intent: { ...str, enum: ['strength','improve','experiment'] }, explanation: str, score: { type: Type.NUMBER }, action: str,
   }, required: ['category','status','confidence'] },
 };
 
@@ -24,8 +27,8 @@ export const visualSchema = {
 export const visualRegionSchema = {
   type: Type.ARRAY,
   items: { type: Type.OBJECT, properties: {
-    category: categorySchema, evidence: str, box_2d: { type: Type.ARRAY, items: { type: Type.NUMBER } },
-  }, required: ['category','evidence','box_2d'] },
+    category: categorySchema, evidenceId: str, box_2d: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+  }, required: ['category','evidenceId','box_2d'] },
 };
 
 // NFC preserves meaningful distinctions such as m² vs m2. Keys never replace the quotes.
@@ -82,7 +85,10 @@ function invalidCategory<T extends 'MISSING_REGION_CATEGORY' | 'MISSING_ASSESSME
 }
 
 export function readVisualAssessments(rows: unknown, extraction: any, regions?: unknown,
-  rejected = regionRejectionCounts(), diagnostics = categoryDiagnostics()): VisualAssessment[] {
+  rejected = regionRejectionCounts(), diagnostics = categoryDiagnostics(),
+  stats = evidenceDiagnostics(), index = evidenceIndex(extraction)): VisualAssessment[] {
+  stats.receivedEvidence = index.received;
+  stats.validEvidence = index.entries.size;
   const ocr = extraction?.ocrText ?? [];
   const lookup = visualEvidenceLookup(extraction);
   const flat = Array.isArray(regions) ? regions : undefined;
@@ -120,7 +126,7 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
       if (nested.length) rejectCategory('DUPLICATE_ASSESSMENT_ROW', nested.length);
       continue;
     }
-    const { confidence, status, evidence, explanation, action, score } = row;
+    const { confidence, status, explanation, score } = row;
     const result: VisualAssessment = { category, confidence: 'low', status: 'insufficient', regions: [] };
     results.push(result);
     const boxes = byCategory.get(category) ?? nested;
@@ -140,33 +146,63 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
       rejectAll(mismatch);
       continue;
     }
-    if (!valid(evidence, limits.evidence) || !lookup(evidence, category) ||
-        !(status === 'evaluated' || (category === 'readability' && status === 'difficult'))) {
+    const indexed = Object.hasOwn(row, 'evidenceIds');
+    const refs = indexed ? resolveReferences(row.evidenceIds, index.entries, stats, category === 'readability') : undefined;
+    const evidence = indexed ? refs?.items[0]?.label : row.evidence;
+    const issue = status !== 'evaluated' && !(category === 'readability' && status === 'difficult')
+      ? 'INVALID_ASSESSMENT_STATUS' : refs?.error ??
+        (!valid(evidence, limits.evidence) || !lookup(evidence, category) ? 'ASSESSMENT_EVIDENCE_MISMATCH' : undefined);
+    if (issue) {
+      stats.assessmentIssues[issue]++;
+      stats.regionIssues[issue] += boxes.length;
       rejectAll(mismatch);
       continue;
+    }
+    if (refs) {
+      result.evidenceIds = refs.items.map(item => item.id);
+      if (refs.items.some(item => item.confidence === 'low')) {
+        rejectAll('LOW_CONFIDENCE');
+        continue;
+      }
+      if (refs.items.some(item => item.confidence === 'medium')) result.confidence = 'medium';
     }
     result.status = status;
     result.evidence = evidence;
     if (valid(explanation, limits.description)) result.explanation = explanation;
     if (['clutter','emotionalImpact'].includes(category) && Number.isFinite(score) && score >= 0 && score <= 100)
       result.score = Math.round(score);
-    if (['readability','visualFocus','clutter'].includes(category) && result.explanation &&
-        valid(action, limits.description) && action.toLowerCase().includes(evidence.toLowerCase()) &&
-        !/\d/.test(action.toLowerCase().replace(evidence.toLowerCase(), '')) &&
-        !/\b(?:add|remove|replace|delete|ctr|guarantee|better|attractive)\b/i.test(action) &&
-        /\b(enlarge|move|align|simplify|isolate|separate|dim|increase|reduce|brighten|darken)\b/i.test(action))
-      result.action = action;
+    if (result.explanation && row.intent === 'strength') result.intent = 'strength';
+    if (result.explanation && valid(row.action, limits.description) &&
+        (row.intent === undefined || row.intent === 'improve' || row.intent === 'experiment')) {
+      const action = supportedAction(row.action, evidence, refs?.items);
+      if (action) {
+        result.action = action;
+        result.intent = row.intent === 'experiment' || /^\s*(test|try|experiment)\b/i.test(action) ? 'experiment' : 'improve';
+      }
+    }
     const seen = new Set<string>();
     for (const box of boxes) {
-      const key = valid(box?.evidence, limits.evidence) && lookup(box.evidence, category);
-      if (!key) { rejected[mismatch]++; continue; }
-      const region = fromGeminiBox(box.box_2d);
+      const ref = indexed || box?.evidenceId !== undefined
+        ? resolveReferences([box?.evidenceId], index.entries, stats, category === 'readability', result.evidenceIds ?? [])
+        : undefined;
+      const item = ref?.items[0];
+      const label = ref ? item?.label : box?.evidence;
+      const key = valid(label, limits.evidence) && lookup(label, category);
+      const problem = ref?.error ?? (!key ? 'REGION_EVIDENCE_MISMATCH' :
+        !ref && [...index.entries.values()].filter(v => lookup(v.label, category) === key).length > 1
+          ? 'AMBIGUOUS_EVIDENCE' : undefined);
+      if (problem) {
+        stats.regionIssues[problem]++;
+        rejected[mismatch]++;
+        continue;
+      }
+      const region = fromGeminiBox(box.box_2d, indexed ? 0 : undefined);
       if (!region) { rejected.INVALID_COORDINATES++; continue; }
-      const identity = JSON.stringify([key, region.x, region.y, region.width, region.height]);
+      const identity = JSON.stringify([item?.id ?? key, region.x, region.y, region.width, region.height]);
       if (seen.has(identity)) { rejected.DUPLICATE_REGION++; continue; }
       seen.add(identity);
       if (count >= limits.regions) { rejected.REGION_LIMIT_EXCEEDED++; continue; }
-      result.regions.push({ ...region, evidence: box.evidence, source: 'model' });
+      result.regions.push({ ...region, evidence: label, ...(item && {evidenceId:item.id}), source: 'model' });
       count++;
     }
   }
@@ -175,4 +211,23 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
     rejectCategory('MISSING_ASSESSMENT_ROW', unmatched.length);
   }
   return results;
+}
+
+function supportedAction(raw: string, evidence: string, refs?: VisualEvidence[]) {
+  // Validate the instruction before inserting any model-extracted text.
+  let template = raw;
+  if (refs && raw.includes('[')) {
+    if (!raw.includes('[' + refs[0].id + ']')) return;
+    for (const ref of refs) template = template.replaceAll('[' + ref.id + ']', ' ');
+    if (/\[|\]/.test(template)) return;
+  } else {
+    const start = raw.toLowerCase().indexOf(evidence.toLowerCase());
+    if (start < 0 || /[\p{L}\d]/u.test(raw[start-1] ?? '') ||
+        /[\p{L}\d+%$]/u.test(raw[start+evidence.length] ?? '')) return;
+    template = raw.slice(0,start) + ' ' + raw.slice(start + evidence.length);
+  }
+  if (/\d|\b(?:add|remove|replace|delete|ctr|guarantee\w*|better|attractive|views|subscribers)\b/i.test(template) ||
+      !/\b(enlarge|move|align|simplify|isolate|separate|dim|increase|reduce|brighten|darken|crop|reposition|shift|soften|clarify|emphasize)\b/i.test(template)) return;
+  const action = raw.replace(/\[([ot]\d+)\]/g, (match,id) => refs?.find(ref => ref.id === id)?.label ?? match);
+  return action.length <= limits.description ? action : undefined;
 }

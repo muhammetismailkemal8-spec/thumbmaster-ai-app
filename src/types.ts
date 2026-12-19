@@ -226,8 +226,9 @@ export interface ThumbnailRevisionPlan {
   adjustDirectives: ActionableDirective[];
 }
 
+export const VISUAL_KEYS = ['attention','readability','visualFocus','clutter','emotionalImpact','titleMatch'] as const;
 export const AI_QA_CATEGORIES = [
-  'readability', 'visualFocus', 'clutter',
+  ...VISUAL_KEYS,
   'topic_mismatch',
   'category_mismatch',
   'audience_mismatch',
@@ -258,6 +259,7 @@ export interface QaRegion {
 }
 
 export interface QaEvidence {
+  evidenceId?: string;
   source: 'title' | 'thumbnail' | 'revision_plan' | 'source_image' | 'processed_image';
   provenance: 'ai_inferred' | 'revision_plan' | 'browser_image';
   value: string;
@@ -301,6 +303,8 @@ export interface ViewerInstinctObservation {
 }
 
 export interface AnalysisResult {
+  visualEvidence?: VisualEvidence[];
+  coverage?: { core: number; visual: number; missingVisual: string[] };
   visualAssessments?: VisualAssessment[];
   reportVersion?: 2;
   id?: string;
@@ -450,8 +454,15 @@ export interface SavedAudit {
 }
 
 export const VISUAL_LIMITS = { regions: 8, evidence: 160, description: 300, actions: 10 } as const;
-export const VISUAL_KEYS = ['attention','readability','visualFocus','clutter','emotionalImpact','titleMatch'] as const;
+export interface VisualEvidence {
+  id: string;
+  kind: 'object' | 'text';
+  label: string;
+  confidence: 'low' | 'medium' | 'high';
+}
 export interface VisualAssessment {
+  evidenceIds?: string[];
+  intent?: 'strength' | 'experiment' | 'improve';
   category: typeof VISUAL_KEYS[number];
   status: 'evaluated' | 'no_text' | 'difficult' | 'not_applicable' | 'insufficient';
   confidence: 'low' | 'medium' | 'high';
@@ -459,5 +470,5 @@ export interface VisualAssessment {
   explanation?: string;
   score?: number;
   action?: string;
-  regions: (QaRegion & { evidence: string; source: 'model' })[];
+  regions: (QaRegion & { evidenceId?: string; evidence: string; source: 'model' })[];
 }

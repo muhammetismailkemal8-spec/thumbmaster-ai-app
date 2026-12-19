@@ -3,7 +3,7 @@ import { mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { qaRuleKey } from '../src/utils/qa-identity.js';
 import { isEstimatedQaRegion } from '../src/utils/qa-regions.js';
 import { createHash } from 'node:crypto';
-import { AI_QA_CATEGORIES, type QaCategory, type QaEvidence, type QaFinding, type VisualAssessment, type StructuredExtraction } from '../src/types.js';
+import { VISUAL_KEYS, AI_QA_CATEGORIES, type QaCategory, type QaEvidence, type QaFinding, type VisualAssessment, type StructuredExtraction } from '../src/types.js';
 
 type Candidate = Omit<QaFinding, 'id' | 'ruleKey' | 'fingerprint' | 'severity'> & { severity: Exclude<QaFinding['severity'], 'passed'> };
 type LegacyQaInput = {
@@ -16,7 +16,7 @@ type LegacyQaInput = {
 
 const severityOrder = ['minor', 'major', 'critical'] as const;
 const categories = new Set<string>(AI_QA_CATEGORIES);
-const designCategories = new Set(['readability','visualFocus','clutter']);
+const designCategories = new Set<string>(VISUAL_KEYS);
 const comparisonSources = ['title', 'thumbnail'] as const;
 const valueRuleCategories = new Set(['numeric_conflict', 'brand_conflict', 'model_conflict']);
 
@@ -265,21 +265,27 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
     });
   }
   // Only one edit per target. Conflicting suggestions need review, not two checkboxes.
-  const reviews = (input.reviews ?? []).filter(r => r.action && r.evidence && r.explanation && designCategories.has(r.category));
+  const reviews = (input.reviews ?? []).filter(r => r.intent !== 'experiment' && r.action && r.evidence && r.explanation && designCategories.has(r.category));
   const lookup = visualEvidenceLookup(input.structuredExtraction);
   const reviewTarget = (review: VisualAssessment) =>
     lookup(review.evidence!, review.category) ?? canonical(review.evidence!);
   for (const review of reviews) {
     const target = reviewTarget(review);
-    if (reviews.some(other => other !== review && reviewTarget(other) === target && other.action !== review.action) ||
-        [...findings.values()].some(item => item.evidence.some(e => canonical(e.value) === target))) continue;
+    const evidenceId = review.evidenceIds?.[0];
+    const sameTarget = (other: VisualAssessment) => evidenceId && other.evidenceIds?.length
+      ? other.evidenceIds[0] === evidenceId : reviewTarget(other) === target;
+    if (reviews.some(other => other !== review && sameTarget(other) && other.action !== review.action) ||
+        [...findings.values()].some(item => item.recommendedAction && canonical(item.recommendedAction) === canonical(review.action!)) ||
+        [...findings.values()].some(item => item.evidence.some(e =>
+          e.evidenceId && evidenceId ? e.evidenceId === evidenceId : canonical(e.value) === target))) continue;
     const category = review.category as QaCategory;
     const fingerprint = createHash('sha256').update(JSON.stringify([category,target])).digest('hex');
-    const region = review.regions.find(r => (lookup(r.evidence, review.category) ?? canonical(r.evidence)) === target);
+    const region = review.regions.find(r => evidenceId ? r.evidenceId === evidenceId :
+      (lookup(r.evidence, review.category) ?? canonical(r.evidence)) === target);
     findings.set(fingerprint, {
       id: 'qa-' + fingerprint, fingerprint, category, ruleKey: qaRuleKey(category), confidence: 'medium',
       severity: 'major', checkType: 'ai_assessment', description: review.explanation!, recommendedAction: review.action,
-      evidence: [{ source: 'thumbnail', provenance: 'ai_inferred', value: review.evidence!, region }],
+      evidence: [{ source: 'thumbnail', provenance: 'ai_inferred', value: review.evidence!, ...(evidenceId && { evidenceId }), region }],
     });
   }
   return [...findings.values()].sort((a, b) => compareText(a.id, b.id));

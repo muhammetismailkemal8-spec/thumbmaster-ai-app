@@ -17,9 +17,9 @@ export function getQaFindingRegions(finding: QaFinding | undefined): QaRegion[] 
 }
 
 // Gemini object detection uses top/left/bottom/right in thousandths of the supplied image.
-export function fromGeminiBox(box: unknown): QaRegion | undefined {
+export function fromGeminiBox(box: unknown, tolerance: 0 | 0.01 = 0.01): QaRegion | undefined {
   if (!Array.isArray(box) || box.length !== 4 ||
-      box.some(n => !Number.isFinite(n) || n < -0.01 || n > 1000.01)) return;
+      box.some(n => !Number.isFinite(n) || n < -tolerance || n > 1000 + tolerance)) return;
   const [y, x, bottom, right] = box.map(n => Math.max(0, Math.min(1000, n)) / 1000);
   const region = { kind: 'estimated' as const, x, y, width: right - x, height: bottom - y };
   return isEstimatedQaRegion(region) ? region : undefined;

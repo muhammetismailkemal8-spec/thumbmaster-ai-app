@@ -2839,7 +2839,13 @@ test('protected QA branch works without Redis, counts retries and never applies 
   const [responseEvent, validated] = events.map(line => JSON.parse(line));
   assert.equal(responseEvent.attempt, 2);
   assert.equal(responseEvent.stage, 'gemini_response');
-  assert.deepEqual(validated, { operation: 'analyze-thumbnail', stage: 'analysis_validated',
+  const {evidenceChecks, availableCoreScores, availableVisualAssessments, missingVisual, missingCore,
+    generatedRecommendations, visualEdits, optionalExperiments, rejectedRecommendations, scoringRuleCount, ...base} = validated;
+  assert.equal(evidenceChecks.validEvidence,1);
+  assert.equal(evidenceChecks.regionIssues.REGION_EVIDENCE_MISMATCH,2);
+  assert.deepEqual([availableCoreScores, availableVisualAssessments, missingVisual.length, missingCore.length],[0,0,6,5]);
+  assert.deepEqual([generatedRecommendations,visualEdits,optionalExperiments,rejectedRecommendations,scoringRuleCount],[0,0,0,0,0]);
+  assert.deepEqual(base, { operation: 'analyze-thumbnail', stage: 'analysis_validated',
     receivedRegions: 16, assessmentCategories: ['attention','readability','clutter'],
     categoryChecks: {normalizedCategories: 2, missingAssessmentCategories:['visualFocus'],
       regionReasons:{UNKNOWN_REGION_CATEGORY:0,MISSING_REGION_CATEGORY:0,INVALID_CATEGORY_TYPE:0,
@@ -3004,6 +3010,7 @@ test('an unreadable OCR placeholder is not a visual observation', async t => {
   assert.equal(body.code, 'insufficient_observations');
 });
 import './visual.test.js';
+import './evidence.test.js';
 
 test('v2 scores zero without imputing missing or inapplicable data', async t => {
   const base = { visualImpact:0, readability:0, curiosity:0, clarity:0, titleThumbnailAlignment:0,
@@ -3321,4 +3328,61 @@ test('visible product evidence works without OCR and does not match a longer mod
     }), true, 'Review of Device 16');
     assert.equal(body.data.qaFindings.length, count);
   }
+});
+
+function casinoFixture() {
+  const categories=['attention','readability','visualFocus','clutter','emotionalImpact','titleMatch'];
+  return {
+    visualImpact:85,readability:90,clarity:88,curiosity:96,titleThumbnailAlignment:100,
+    structuredExtraction:{visibleObjects:['player wearing glasses','smart glasses with AI symbol','red arrow',
+      'roulette table','chips','spectator'],ocrText:['Cheating','32'],confidenceLevel:'high'},
+    contradictions:[{...numericContradiction,titleValue:'7',thumbnailValue:'32'}],
+    visualAssessments:categories.map((category,i)=>({category,status:'evaluated',confidence:'high',
+      evidenceIds:[['o0'],['t0'],['o1'],['o2','o1'],['o5'],['o3']][i],
+      explanation:['The foreground player leads the eye.','Large text stands apart.','The wearable device stands out.',
+        'The arrow covers the AI symbol on the glasses.','The spectator creates tension.','The wheel supports the setting.'][i],
+      ...[ {intent:'strength'}, {}, {}, {score:61,action:'Move [o2] away from [o1].',intent:'improve'},
+        {score:82,action:'Test a tighter crop on [o5].',intent:'experiment'}, {} ][i]})),
+    visualRegions:[{category:'visual_focus',evidenceId:'o1',box_2d:[250,100,350,340]},
+      {category:'clutter',evidenceId:'o2',box_2d:[120,180,280,260]},
+      {category:'readability',evidenceId:'t0',box_2d:[50,480,220,950]}],
+  };
+}
+
+test('indexed casino fixture links three regions and an edit without treating roulette numbers as title claims',async t=>{
+  const {body,status}=await analyzeModelReply(t,JSON.stringify(casinoFixture()),true,'I Used AI to Cheat at a Casino');
+  assert.equal(status,200);
+  const d=body.data;
+  assert.deepEqual(d.coverage,{core:5,visual:6,missingVisual:[]});
+  assert.deepEqual(d.visualAssessments.map((r:any)=>r.regions.length),[0,1,1,1,0,0]);
+  assert.deepEqual(d.visualAssessments.slice(3,5).map((r:any)=>r.score),[61,82]);
+  assert.equal(d.rawScore,92.9);
+  assert.equal(d.overallCtrScore,93);
+  assert.equal(d.ctrGrade,'A+');
+  assert.deepEqual(d.qaFindings.map((f:any)=>f.category),['clutter']);
+  assert.equal(d.qaFindings[0].recommendedAction,'Move red arrow away from smart glasses with AI symbol.');
+  assert.equal(d.qaFindings[0].evidence[0].region.x,.18);
+  assert.equal(d.visualAssessments[4].intent,'experiment');
+});
+test('indexed contract survives real SDK serialization and isolates auxiliary coverage',async t=>{
+  const fixture=casinoFixture();
+  for (const assessment of fixture.visualAssessments) if ('score' in assessment) delete assessment.score;
+  fixture.visualRegions=[];
+  const {submit,requests}=analysisTransport(t,()=>candidate(JSON.stringify({...fixture,contradictions:[]})));
+  const response=await submit();
+  assert.equal(requests.length,1);
+  const fields=requests[0].generationConfig.responseSchema.properties;
+  assert.equal(fields.visualAssessments.items.properties.evidenceIds.items.type,'STRING');
+  assert.equal(fields.visualRegions.items.properties.evidenceId.type,'STRING');
+  const d=(response.body as any).data;
+  assert.deepEqual(d.coverage,{core:5,visual:4,missingVisual:['clutter','emotionalImpact']});
+  assert.equal(d.overallCtrScore,93);
+  assert.equal(d.qaFindings[0].evidence[0].region,undefined);
+});
+test('an out-of-range rating cannot inflate the overall score and actual zero survives',async t=>{
+  const {body}=await analyzeModelReply(t,JSON.stringify({...casinoFixture(),visualImpact:0,clarity:101,contradictions:[]}));
+  assert.equal(body.data.visualImpact,0);
+  assert.equal(body.data.clarity,undefined);
+  assert.equal(body.data.overallCtrScore,undefined);
+  assert.equal(body.data.coverage.core,4);
 });
