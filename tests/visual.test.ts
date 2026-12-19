@@ -147,3 +147,79 @@ test('object articles match through QA and Smart Plan while independent scores s
   assert.equal(findings[0].evidence[0].value,'Laptop');
   assert.deepEqual(smartPlan(findings, englishTranslations).map(r=>r.findingId),[findings[0].id]);
 });
+
+import { categoryDiagnostics, regionRejectionCounts } from '../api/_visual-assessments.js';
+import { VISUAL_KEYS } from '../src/types.js';
+
+function inspectCategories(rows: unknown[], boxes?: unknown[]) {
+  const rejects = regionRejectionCounts();
+  const diagnostics = categoryDiagnostics();
+  const reviews = readVisualAssessments(rows, { visibleObjects:['laptop'] }, boxes, rejects, diagnostics);
+  const accepted = reviews.reduce((sum, r) => sum + r.regions.length, 0);
+  const rejected = Object.values(rejects).reduce((a,b) => a+b, 0);
+  const received = boxes?.length ?? rows.reduce<number>((n,r:any)=>n+(r?.boxes?.length ?? 0),0);
+  assert.equal(accepted + rejected, received);
+  assert.equal(Object.values(diagnostics.regionReasons).reduce((a,b)=>a+b,0), rejects.CATEGORY_MISMATCH);
+  return { reviews, rejects, diagnostics, accepted };
+}
+const laptop = {...row,evidence:'Laptop'};
+const region = {...pair('a laptop')[0]};
+
+for (const [assessment, box, expected] of [
+  ['attention','attention','attention'], [' Attention ','ATTENTION','attention'],
+  ['visualFocus','visual_focus','visualFocus'], [' Visual Focus ','visual-focus','visualFocus'],
+  ['emotional_impact','Emotional Impact','emotionalImpact'], ['title_match','Title-Match','titleMatch'],
+  ['CLUTTER','clutter','clutter'],
+]) {
+  test('canonical assessment and region pair ' + assessment + ' / ' + box, () => {
+    const { reviews, accepted, diagnostics } = inspectCategories([{...laptop,category:assessment}], [{...region,category:box}]);
+    assert.equal(accepted,1);
+    assert.equal(reviews[0].category,expected);
+    assert.equal(diagnostics.normalizedCategories, Number(assessment!==expected)+Number(box!==expected));
+  });
+}
+
+test('unknown, missing, invalid and orphan categories stay distinct and private', () => {
+  const categories = ['curiosity','attention extra','vis_ualFocus','SECRET_CATEGORY','',undefined,23,{},'clutter','visual_focus'];
+  const { diagnostics, accepted } = inspectCategories([laptop, {category:42}, {}, {category:'SECRET_CATEGORY'}],
+    categories.map(category=>({...region,category})));
+  assert.equal(accepted,0);
+  assert.deepEqual(diagnostics.regionReasons, {UNKNOWN_REGION_CATEGORY:4,MISSING_REGION_CATEGORY:2,
+    INVALID_CATEGORY_TYPE:2,MISSING_ASSESSMENT_ROW:2,DUPLICATE_ASSESSMENT_ROW:0});
+  assert.deepEqual(diagnostics.missingAssessmentCategories,['clutter','visualFocus']);
+  assert.deepEqual(diagnostics.assessmentIssues,{UNKNOWN_ASSESSMENT_CATEGORY:1,MISSING_ASSESSMENT_CATEGORY:1,
+    INVALID_CATEGORY_TYPE:1,DUPLICATE_ASSESSMENT_ROW:0});
+  assert.doesNotMatch(JSON.stringify(diagnostics), /SECRET_CATEGORY|laptop/i);
+});
+
+test('category joining is independent of box order and duplicates never inflate region counts',()=>{
+  const {reviews,accepted,diagnostics,rejects} = inspectCategories([
+    {...laptop,category:'Clutter',score:37}, {...laptop,category:'clutter',score:99},
+    {...laptop,category:'emotionalImpact',score:71},
+  ], [{...region,category:'emotional_impact'}, {...region,category:'clutter',box_2d:[1,2,3,4]},
+      {...region,category:'clutter',box_2d:[4,3,2,1]}]);
+  assert.equal(accepted,2);
+  assert.equal(diagnostics.assessmentIssues.DUPLICATE_ASSESSMENT_ROW,1);
+  assert.equal(rejects.INVALID_COORDINATES,1);
+  assert.deepEqual(reviews.map(r=>[r.score,r.regions[0].x]),[[37,0.002],[71,0.1]]);
+});
+
+test('canonicalization preserves confidence, evidence, OCR and coordinate gates',()=>{
+  const {rejects,accepted} = inspectCategories([
+    {...laptop,confidence:'low'}, {...laptop,category:'Readability'}, {...laptop,category:'Visual Focus'},
+  ], [region, {...region,category:'READABILITY'}, {...region,category:'visual_focus',evidence:'desktop'},
+    {...region,category:'visual-focus',box_2d:[0,0,1001,500]}]);
+  assert.equal(accepted,0);
+  for (const count of [rejects.LOW_CONFIDENCE,rejects.MISSING_OCR_EVIDENCE,rejects.EVIDENCE_MISMATCH,rejects.INVALID_COORDINATES])
+    assert.equal(count,1);
+});
+
+test('legacy nested boxes keep their parent and duplicate rows count only actual discarded boxes',()=>{
+  const nested = { evidence:'Laptop',box_2d:region.box_2d };
+  const {reviews,accepted,diagnostics} = inspectCategories([{...laptop,boxes:[nested]},
+    {...laptop,category:'ATTENTION',boxes:[nested]}, {...laptop,category:'Attention'}]);
+  assert.equal(accepted,1);
+  assert.ok(VISUAL_KEYS.includes(reviews[0].category));
+  assert.equal(diagnostics.assessmentIssues.DUPLICATE_ASSESSMENT_ROW,2);
+  assert.equal(diagnostics.regionReasons.DUPLICATE_ASSESSMENT_ROW,1);
+});

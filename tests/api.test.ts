@@ -1,3 +1,4 @@
+import { VISUAL_KEYS } from '../src/types.js';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { adaptLegacyQaFindings, getAnalyzeQaFindings, validateQaFindings } from '../api/qa-findings.js';
@@ -2801,7 +2802,7 @@ test('protected QA branch works without Redis, counts retries and never applies 
       structuredExtraction: { visibleObjects: ['chair'] }, conceptTitle: 'Sample',
       ...(calls === 2 ? {
         visualAssessments: [
-          { category:'attention', status:'evaluated', confidence:'high', evidence:'A chair' },
+          { category:'Attention', status:'evaluated', confidence:'high', evidence:'A chair' },
           { category:'readability', status:'evaluated', confidence:'high', evidence:'chair' },
           { category:'clutter', status:'evaluated', confidence:'low', evidence:'chair' },
         ],
@@ -2815,7 +2816,7 @@ test('protected QA branch works without Redis, counts retries and never applies 
           { category:'attention', box_2d:[0,50,80,200] },
           { category:'readability', evidence:'chair', box_2d:[0,50,80,200] },
           { category:'clutter', evidence:'chair', box_2d:[0,50,80,200] },
-          { category:'visualFocus', evidence:'chair', box_2d:[0,50,80,200] },
+          { category:'visual_focus', evidence:'chair', box_2d:[0,50,80,200] },
         ],
       } : {}),
     }) }] } }] });
@@ -2839,6 +2840,12 @@ test('protected QA branch works without Redis, counts retries and never applies 
   assert.equal(responseEvent.attempt, 2);
   assert.equal(responseEvent.stage, 'gemini_response');
   assert.deepEqual(validated, { operation: 'analyze-thumbnail', stage: 'analysis_validated',
+    receivedRegions: 16, assessmentCategories: ['attention','readability','clutter'],
+    categoryChecks: {normalizedCategories: 2, missingAssessmentCategories:['visualFocus'],
+      regionReasons:{UNKNOWN_REGION_CATEGORY:0,MISSING_REGION_CATEGORY:0,INVALID_CATEGORY_TYPE:0,
+        MISSING_ASSESSMENT_ROW:1,DUPLICATE_ASSESSMENT_ROW:0},
+      assessmentIssues:{UNKNOWN_ASSESSMENT_CATEGORY:0,MISSING_ASSESSMENT_CATEGORY:0,
+        INVALID_CATEGORY_TYPE:0,DUPLICATE_ASSESSMENT_ROW:0}},
     acceptedRegions: 8, rejectedRegions: 8, missingScoreCount: 5, findingCount: 0, qaAvailable: true,
     regionRejections: { EVIDENCE_MISMATCH: 2, INVALID_COORDINATES: 1, CATEGORY_MISMATCH: 1,
       LOW_CONFIDENCE: 1, MISSING_OCR_EVIDENCE: 1, DUPLICATE_REGION: 1, REGION_LIMIT_EXCEEDED: 1 } });
@@ -3213,6 +3220,9 @@ test('compact Gemini request keeps V2 evidence and UI fields without duplicate p
   const fields = schema.properties;
   assert.ok(Buffer.byteLength(JSON.stringify(schema)) < 18998);
   assert.ok(fields.visualRegions && fields.visualAssessments && fields.viewerInstinct);
+  for (const field of [fields.visualRegions,fields.visualAssessments])
+    assert.deepEqual(field.items.properties.category.enum,VISUAL_KEYS);
+  assert.ok(JSON.stringify(requests[0].systemInstruction).includes(VISUAL_KEYS.join(', ')));
   assert.ok(fields.structuredExtraction && fields.contradictions && fields.revisionPlan && fields.abTestDetails);
   const perception = fields.perceptionAnalysis;
   assert.deepEqual(Object.keys(perception.properties).sort(), [

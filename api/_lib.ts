@@ -1,6 +1,6 @@
 import { filterProductEvidence } from './_product-evidence.js';
 import { geminiFailure, ResponseFailure } from './_gemini-errors.js';
-import { readVisualAssessments, regionRejectionCounts, visualInstruction, visualRegionSchema, visualSchema } from './_visual-assessments.js';
+import { categoryDiagnostics, visualCategory, readVisualAssessments, regionRejectionCounts, visualInstruction, visualRegionSchema, visualSchema } from './_visual-assessments.js';
 import { compatibleQuantityContext, mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
 import { matchesImageContainer } from './_image-structure.js';
@@ -1933,13 +1933,14 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     if (parsed.ok === false) return res.status(502).json(parsed.body);
     const parsedData = parsed.data;
     const regionRejections = regionRejectionCounts();
-    if (!parsedImage && Array.isArray(parsedData.visualRegions)) {
-      regionRejections.EVIDENCE_MISMATCH = parsedData.visualRegions.length;
-    }
+    const categoryChecks = categoryDiagnostics();
     parsedData.reportVersion = 2;
     const visualRows = Array.isArray(parsedData.visualAssessments) ? parsedData.visualAssessments : [];
+    const receivedRegions = Array.isArray(parsedData.visualRegions) ? parsedData.visualRegions.length :
+      visualRows.reduce((total: number, row: any) => total + (Array.isArray(row?.boxes) ? row.boxes.length : 0), 0);
+    if (!parsedImage) regionRejections.EVIDENCE_MISMATCH = receivedRegions;
     parsedData.visualAssessments = parsedImage ? readVisualAssessments(
-      visualRows, parsedData.structuredExtraction, parsedData.visualRegions, regionRejections,
+      visualRows, parsedData.structuredExtraction, parsedData.visualRegions, regionRejections, categoryChecks,
     ) : [];
     delete parsedData.visualRegions;
     // ========================================================================
@@ -1965,7 +1966,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     // root score. Respect explicit abstentions and never fill a missing score.
     for (const review of parsedData.visualAssessments) {
       const field = fields[review.category];
-      const row = visualRows.find((item: any) => item?.category === review.category);
+      const row = visualRows.find((item: any) => visualCategory(item?.category) === review.category);
       if (!field || review.status === 'no_text') continue;
       if (row?.status === 'not_applicable' || row?.status === 'insufficient') missing.add(field);
     }
@@ -2254,6 +2255,8 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
         (total: number, review: { regions: unknown[] }) => total + review.regions.length, 0);
       console.info(JSON.stringify({
         operation: 'analyze-thumbnail', stage: 'analysis_validated',
+        receivedRegions, categoryChecks,
+        assessmentCategories: parsedData.visualAssessments.map((r: { category: string }) => r.category),
         acceptedRegions, rejectedRegions: Object.values(regionRejections).reduce((sum, n) => sum + n, 0), regionRejections,
         missingScoreCount: missing.size, findingCount: qaFindings.length, qaAvailable: adaptedQaFindings !== null,
       }));

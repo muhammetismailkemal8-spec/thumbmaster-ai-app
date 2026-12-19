@@ -1,6 +1,6 @@
 import { useLanguage } from '../context/LanguageContext';
 import React, { useState } from 'react';
-import { AnalysisResult, QaRegion } from '../types';
+import { AnalysisResult, QaRegion, VisualAssessment } from '../types';
 import { getQaFindingRegions, isEstimatedQaRegion, intersectionArea } from '../utils/qa-regions';
 import {
   Eye,
@@ -23,15 +23,7 @@ interface InteractiveVisualAnalysisProps {
   imageUrl?: string | null;
 }
 
-type CategoryKey =
-  | 'attention'
-  | 'readability'
-  | 'visualFocus'
-  | 'clutter'
-  | 'emotionalImpact'
-  | 'titleMatch'
-  | 'contradictions'
-  | 'mobileView';
+type CategoryKey = VisualAssessment['category'] | 'contradictions' | 'mobileView';
 
 interface CategoryConfig {
   key: CategoryKey;

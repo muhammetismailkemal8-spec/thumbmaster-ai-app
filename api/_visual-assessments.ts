@@ -3,15 +3,16 @@ import { VISUAL_KEYS, VISUAL_LIMITS as limits, type VisualAssessment } from '../
 import { fromGeminiBox } from '../src/utils/qa-regions.js';
 
 export const visualInstruction = `
-In visualAssessments give one independent row per applicable category. Quote one exact visibleObjects or ocrText entry as evidence. Use at most ${limits.description} characters of explanation per category. Do not invent faces or expressions. If uncertain, omit score and regions. Never give a numeric contrast ratio or claim eye tracking.
+Use only these exact category keys in visualAssessments and visualRegions: ${VISUAL_KEYS.join(', ')}. Give one independent assessment per applicable category, never conflicting duplicates. Quote one exact visibleObjects or ocrText entry as evidence. Use at most ${limits.description} characters of explanation per category. Do not invent faces or expressions. If uncertain, omit score and regions. Never give a numeric contrast ratio or claim eye tracking.
 attention: dominant subject or text, color separation and layout. readability: visible text legibility at small size, mark difficult or no_text when appropriate. visualFocus: subject separation and hierarchy. clutter: competing details, crowding and negative space (higher means cleaner). emotionalImpact: emotional storytelling for this niche, independent of curiosity, faces optional. titleMatch: promise vs observed evidence. Only score clutter and emotionalImpact independently (0–100); use existing root scores for other categories. Only when needed, suggest one specific action for readability, visualFocus or clutter.
-Optional top-level visualRegions (separate from visualAssessments): at most ${limits.regions} total. For each, include the exact matching assessment category and quote exact visible evidence (max ${limits.evidence} characters) and return box_2d [ymin,xmin,ymax,xmax] scaled 0–1000 on the full supplied JPEG. Omit uncertain locations. Never mark an abstract claim. Limit all edits to ${limits.actions}. Compare numbers only within the same semantic role and units. Do not equate years, multipliers, versions and item counts.`;
+Optional top-level visualRegions (separate from visualAssessments): at most ${limits.regions} total. Never emit a region without a corresponding assessment. Copy its exact category key and quote exact visible evidence (max ${limits.evidence} characters) and return box_2d [ymin,xmin,ymax,xmax] scaled 0–1000 on the full supplied JPEG. Omit uncertain locations. Never mark an abstract claim. Limit all edits to ${limits.actions}. Compare numbers only within the same semantic role and units. Do not equate years, multipliers, versions and item counts.`;
 
 const str = { type: Type.STRING };
+const categorySchema = { ...str, enum: [...VISUAL_KEYS] };
 export const visualSchema = {
   type: Type.ARRAY,
   items: { type: Type.OBJECT, properties: {
-    category: { ...str, enum: [...VISUAL_KEYS] },
+    category: categorySchema,
     status: { ...str, enum: ['evaluated','no_text','difficult','not_applicable','insufficient'] },
     confidence: { ...str, enum: ['low','medium','high'] },
     evidence: str, explanation: str, score: { type: Type.NUMBER }, action: str,
@@ -23,7 +24,7 @@ export const visualSchema = {
 export const visualRegionSchema = {
   type: Type.ARRAY,
   items: { type: Type.OBJECT, properties: {
-    category: str, evidence: str, box_2d: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+    category: categorySchema, evidence: str, box_2d: { type: Type.ARRAY, items: { type: Type.NUMBER } },
   }, required: ['category','evidence','box_2d'] },
 };
 
@@ -51,27 +52,78 @@ export function regionRejectionCounts() {
 
 type Rejection = keyof ReturnType<typeof regionRejectionCounts>;
 
+type Category = VisualAssessment['category'];
+// Accept separators only at the word boundaries of an existing canonical name.
+const categoryNames = new Map<string, Category>();
+for (const key of VISUAL_KEYS) {
+  const words = key.split(/(?=[A-Z])/);
+  for (const separator of ['', ' ', '_', '-']) categoryNames.set(words.join(separator).toLowerCase(), key);
+}
+
+export function visualCategory(value: unknown): Category | undefined {
+  if (typeof value !== 'string') return;
+  return categoryNames.get(value.trim().replace(/\s+/g, ' ').toLowerCase());
+}
+
+export function categoryDiagnostics() {
+  return {
+    normalizedCategories: 0,
+    missingAssessmentCategories: [] as Category[],
+    regionReasons: { UNKNOWN_REGION_CATEGORY: 0, MISSING_REGION_CATEGORY: 0, INVALID_CATEGORY_TYPE: 0,
+      MISSING_ASSESSMENT_ROW: 0, DUPLICATE_ASSESSMENT_ROW: 0 },
+    assessmentIssues: { UNKNOWN_ASSESSMENT_CATEGORY: 0, MISSING_ASSESSMENT_CATEGORY: 0,
+      INVALID_CATEGORY_TYPE: 0, DUPLICATE_ASSESSMENT_ROW: 0 },
+  };
+}
+
+function invalidCategory<T extends 'MISSING_REGION_CATEGORY' | 'MISSING_ASSESSMENT_CATEGORY'>(value: unknown, missing: T) {
+  if (value == null || (typeof value === 'string' && !value.trim())) return missing;
+  if (typeof value !== 'string') return 'INVALID_CATEGORY_TYPE';
+}
+
 export function readVisualAssessments(rows: unknown, extraction: any, regions?: unknown,
-  rejected = regionRejectionCounts()): VisualAssessment[] {
+  rejected = regionRejectionCounts(), diagnostics = categoryDiagnostics()): VisualAssessment[] {
   const ocr = extraction?.ocrText ?? [];
   const lookup = visualEvidenceLookup(extraction);
   const flat = Array.isArray(regions) ? regions : undefined;
-  const byCategory = new Map<string, any[]>();
+  const byCategory = new Map<Category, any[]>();
+  function rejectCategory(reason: keyof typeof diagnostics.regionReasons, count = 1) {
+    rejected.CATEGORY_MISMATCH += count;
+    diagnostics.regionReasons[reason] += count;
+  }
   for (const box of flat ?? []) {
-    if (!VISUAL_KEYS.includes(box?.category)) { rejected.CATEGORY_MISMATCH++; continue; }
-    if (!byCategory.has(box.category)) byCategory.set(box.category, []);
-    byCategory.get(box.category)!.push(box);
+    const category = visualCategory(box?.category);
+    if (!category) {
+      rejectCategory(invalidCategory(box?.category, 'MISSING_REGION_CATEGORY') ?? 'UNKNOWN_REGION_CATEGORY');
+      continue;
+    }
+    if (category !== box.category) diagnostics.normalizedCategories++;
+    if (!byCategory.has(category)) byCategory.set(category, []);
+    byCategory.get(category)!.push(box);
   }
   const valid = (s: unknown, max: number): s is string =>
     typeof s === 'string' && !!s.trim() && s.length <= max;
   const results: VisualAssessment[] = [];
   let count = 0;
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (!VISUAL_KEYS.includes(row?.category) || results.some(r => r.category === row.category)) continue;
-    const { category, confidence, status, evidence, explanation, action, score } = row;
+    const category = visualCategory(row?.category);
+    const nested = !flat && Array.isArray(row?.boxes) ? row.boxes : [];
+    if (!category) {
+      diagnostics.assessmentIssues[invalidCategory(row?.category, 'MISSING_ASSESSMENT_CATEGORY') ?? 'UNKNOWN_ASSESSMENT_CATEGORY']++;
+      if (nested.length) rejectCategory('MISSING_ASSESSMENT_ROW', nested.length);
+      continue;
+    }
+    if (category !== row.category) diagnostics.normalizedCategories++;
+    // Preserve first-row precedence. A duplicate row is not itself a rejected box.
+    if (results.some(r => r.category === category)) {
+      diagnostics.assessmentIssues.DUPLICATE_ASSESSMENT_ROW++;
+      if (nested.length) rejectCategory('DUPLICATE_ASSESSMENT_ROW', nested.length);
+      continue;
+    }
+    const { confidence, status, evidence, explanation, action, score } = row;
     const result: VisualAssessment = { category, confidence: 'low', status: 'insufficient', regions: [] };
     results.push(result);
-    const boxes = flat ? byCategory.get(category) ?? [] : Array.isArray(row.boxes) ? row.boxes : [];
+    const boxes = byCategory.get(category) ?? nested;
     byCategory.delete(category);
     const rejectAll = (reason: Rejection) => { rejected[reason] += boxes.length; };
     if (!['medium','high'].includes(confidence) || extraction?.confidenceLevel?.toLowerCase() === 'low') {
@@ -118,6 +170,9 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
       count++;
     }
   }
-  for (const unmatched of byCategory.values()) rejected.CATEGORY_MISMATCH += unmatched.length;
+  for (const [key, unmatched] of byCategory) {
+    diagnostics.missingAssessmentCategories.push(key);
+    rejectCategory('MISSING_ASSESSMENT_ROW', unmatched.length);
+  }
   return results;
 }
