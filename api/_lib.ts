@@ -515,6 +515,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   overallScore: number;
   rawWeightedScore: number;
   scoringRuleCount: number;
+  scoringRules: string[];
   isCapped: boolean;
   appliedCap: number | null;
   capReason: string | null;
@@ -868,6 +869,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
     overallScore,
     rawWeightedScore,
     scoringRuleCount: scoringRules.size,
+    scoringRules: [...scoringRules],
     isCapped,
     appliedCap,
     capReason,
@@ -1021,6 +1023,7 @@ export function getGenAIClient(): GoogleGenAI {
 }
 
 export interface GenAIFallbackOptions {
+  requestId?: string;
   reserveFallback?: () => Promise<void>;
   systemInstruction?: string;
   contents: any;
@@ -1085,8 +1088,8 @@ export async function generateContentWithFallback(
       const text = response.text?.trim();
       if (!text) throw new ResponseFailure('GEMINI_EMPTY_RESPONSE');
       if (analysis && (i > 0 || isProtectedQaPreview())) console.info(JSON.stringify({
-        operation: 'analyze-thumbnail', stage: 'gemini_response', model, attempt: i + 1, fallbackUsed: i > 0,
-        schemaVersion: useBaseSchema ? 'v4-base' : 'v4-indexed', durationMs: Date.now() - started,
+        operation: 'analyze-thumbnail', requestId: options.requestId, stage: 'gemini_response', model, attempt: i + 1, fallbackUsed: i > 0,
+        schemaVersion: useBaseSchema ? 'v5.1-base' : 'v5.1-slots', durationMs: Date.now() - started,
       }));
       return text;
     } catch (err) {
@@ -1098,10 +1101,10 @@ export async function generateContentWithFallback(
       const retry = canRetry && ['GEMINI_MODEL_NOT_FOUND', 'GEMINI_NETWORK_ERROR',
         'GEMINI_SERVICE_UNAVAILABLE', 'GEMINI_RATE_LIMITED', 'GEMINI_EMPTY_RESPONSE'].includes(failure.errorCode);
       console.warn(JSON.stringify({
-        operation: analysis ? 'analyze-thumbnail' : 'generate-thumbnail-concept',
+        requestId: options.requestId, operation: analysis ? 'analyze-thumbnail' : 'generate-thumbnail-concept',
         stage: err instanceof ResponseFailure ? 'gemini_response' : 'gemini_request',
         model, attempt: i + 1, ...failure, durationMs: Date.now() - started,
-        schemaVersion: analysis ? (useBaseSchema ? 'v4-base' : 'v4-indexed') : 'concept',
+        schemaVersion: analysis ? (useBaseSchema ? 'v5.1-base' : 'v5.1-slots') : 'concept',
         schemaBytes: config.responseSchema ? Buffer.byteLength(JSON.stringify(config.responseSchema)) : undefined,
         fallback: narrow ? 'base_schema' : retry ? 'next_model' : 'none',
       }));
@@ -1114,7 +1117,7 @@ export async function generateContentWithFallback(
   throw lastError;
 }
 
-export function parseAnalyzeModelResponse(resultText: string, schema?: Parameters<typeof validModelObject>[1]) {
+export function parseAnalyzeModelResponse(resultText: string, schema?: Parameters<typeof validModelObject>[1], requestId?: string) {
   try {
     if (!modelResponseFitsBudget(resultText)) throw new Error('Model response exceeded limits');
     const data = cleanAndParseJson(resultText);
@@ -1126,7 +1129,7 @@ export function parseAnalyzeModelResponse(resultText: string, schema?: Parameter
     }
     return { ok: true as const, data };
   } catch (err) {
-    console.error(JSON.stringify({ operation: 'analyze-thumbnail', stage: 'response_validation',
+    console.error(JSON.stringify({ operation: 'analyze-thumbnail', stage: 'response_validation', requestId,
       errorCode: err instanceof SyntaxError ? 'GEMINI_INVALID_JSON' : 'GEMINI_RESPONSE_VALIDATION_FAILED' }));
     return {
       ok: false as const,
@@ -1376,7 +1379,7 @@ Keep each explanation to one short sentence. Use empty lists for unsupported edi
 
 REQUIRED ACTIONABLE DESIGN REVISION PLAN (revisionPlan):
 Include only necessary, evidence-backed edits in revisionPlan. Leave unsupported lists empty.
-Check at feed size. Preserve intentional repetition and textless designs. Never force faces, arrows, expressions or contrast changes. Distinguish a simulated duration badge risk from actual occlusion. Describe competing details only when hierarchy suffers. Do not repeat a design suggestion across fields.
+Use evidence-based bands: 0–19 severe, 20–39 major weaknesses, 40–59 significant issues, 60–74 acceptable, 75–84 strong, 85–94 very strong, 95–100 exceptional. Do not force a distribution. Ignore decorative numbers, timestamps and serial codes when comparing quantities. Check at feed size. Preserve intentional repetition and textless designs. Never force faces, arrows, expressions or contrast changes. Distinguish a simulated duration badge risk from actual occlusion. Describe competing details only when hierarchy suffers. Do not repeat a design suggestion across fields.
 
 Format this into 'revisionPlan' with:
 - addDirectives: concrete list of things to ADD (targetElement, instruction, suggestedText, placement, impactReason)
@@ -1423,7 +1426,11 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
 
     parts.push({ text: userPrompt }, { text: JSON.stringify({ videoTitle, videoTopic, videoContext, targetAudience, category }) });
 
+    const edgeId = process.env.VERCEL === '1' ? req.headers?.['x-vercel-id'] : undefined;
+    const requestId = typeof edgeId === 'string' && /^(?:[a-z]{3}\d::?){0,4}[a-z0-9]{3,12}-\d{10,16}-[a-f0-9]{6,24}$/i.test(edgeId)
+      ? edgeId : undefined;
     const analysisOptions: GenAIFallbackOptions = {
+      requestId,
       reserveFallback: fallbackReservation(key, allowedLimit),
         systemInstruction: systemInstruction + visualInstruction,
         contents: { parts },
@@ -1431,8 +1438,6 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            visualAssessments: visualSchema,
-            visualRegions: visualRegionSchema,
             structuredExtraction: {
               type: Type.OBJECT,
               description: 'Extracted entity structure and title-thumbnail comparison',
@@ -1459,8 +1464,8 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
                   },
                   required: ['statedAudience', 'appealScore', 'personaSpecificCritique'],
                 },
-                visibleObjects: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Visible objects detected in thumbnail' },
-                ocrText: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Exact text or words visible in thumbnail' },
+                visibleObjects: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Objects in salience order, o0 first' },
+                ocrText: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Exact legible lines, t0 first' },
                 numbersAndQuantities: {
                   type: Type.OBJECT,
                   properties: {
@@ -1551,6 +1556,8 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
                 'confidenceLevel',
               ],
             },
+            visualAssessments: visualSchema,
+            visualRegions: visualRegionSchema,
             contradictions: {
               type: Type.ARRAY,
               description: 'List of detected contradictions between title promise and thumbnail evidence',
@@ -1922,7 +1929,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
       ...analysisOptions, responseSchema: requestSchema,
     }, 'analyze-thumbnail');
 
-    const parsed = parseAnalyzeModelResponse(resultText, analysisOptions.responseSchema);
+    const parsed = parseAnalyzeModelResponse(resultText, analysisOptions.responseSchema, requestId);
     if (parsed.ok === false) return res.status(502).json(parsed.body);
     const parsedData = parsed.data;
     const regionRejections = regionRejectionCounts();
@@ -1998,7 +2005,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     }
     filterProductEvidence(parsedData, videoTitle);
     if (!hasAnalysisObservation(parsedData)) {
-      console.error(JSON.stringify({ operation: 'analyze-thumbnail', stage: 'insufficient_observations',
+      console.error(JSON.stringify({ operation: 'analyze-thumbnail', requestId, stage: 'insufficient_observations',
         errorCode: 'GEMINI_RESPONSE_VALIDATION_FAILED' }));
       return res.status(502).json({ success: false, code: 'insufficient_observations',
         error: 'The model returned too little evidence to assess this thumbnail. Please try again.' });
@@ -2260,6 +2267,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     // if two rows propose different changes for the same primary target.
     const proposed = visualRows.filter((r: any) => typeof r?.action === 'string' && r.action.trim()).length;
     const planned = qaFindings.filter(f => f.recommendedAction).length;
+    const validatedActions = reviews.filter(r => r.action).length;
     const targets = new Set(qaFindings.flatMap(f => f.evidence.map(e => e.value.toLowerCase().trim())));
     const actions = new Set(qaFindings.map(f => f.recommendedAction?.toLowerCase().trim()));
     let experiments = 0;
@@ -2276,15 +2284,25 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
         delete review.intent;
       }
     }
+    const notApplicable = reviews.filter(r => r.status === 'no_text' || r.status === 'not_applicable').map(r => r.category);
+    parsedData.analysisCompletion = missing.size || adaptedQaFindings === null ||
+      missingVisual.some(key => !notApplicable.includes(key)) ? 'partial' : 'complete';
     if (isProtectedQaPreview()) {
       const acceptedRegions = parsedData.visualAssessments.reduce(
         (total: number, review: { regions: unknown[] }) => total + review.regions.length, 0);
       console.info(JSON.stringify({
-        operation: 'analyze-thumbnail', stage: 'analysis_validated',
+        operation: 'analyze-thumbnail', requestId, stage: 'analysis_validated',
+        completion: parsedData.analysisCompletion, notApplicable,
+        visualScores: Object.fromEntries(reviews.filter(r => r.score !== undefined).map(r => [r.category, r.score])),
+        scoringRules: consistencyResult.scoringRules,
         receivedRegions, categoryChecks, evidenceChecks,
         availableCoreScores: parsedData.coverage.core, availableVisualAssessments: parsedData.coverage.visual,
         missingVisual, missingCore: [...missing],
-        generatedRecommendations: planned + experiments, visualEdits: planned, optionalExperiments: experiments,
+        generatedRecommendations: proposed, acceptedRecommendations: planned + experiments,
+        recommendationRejections: {
+          unsupportedOrIncomplete: proposed - validatedActions,
+          conflictDuplicateOrLimit: Math.max(0, validatedActions - planned - experiments),
+        }, visualEdits: planned, optionalExperiments: experiments,
         rejectedRecommendations: Math.max(0, proposed - planned - experiments),
         scoringRuleCount: consistencyResult.scoringRuleCount,
         assessmentCategories: parsedData.visualAssessments.map((r: { category: string }) => r.category),

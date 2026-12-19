@@ -89,3 +89,41 @@ test('indexed coordinates are strict and one bad box does not clear another',()=
   assert.equal(review.regions.length,1);
   assert.equal(rejected.INVALID_COORDINATES,2);
 });
+
+test('an incomplete comparison locates only its known participant without endorsing the joint claim',()=>{
+  for (const ids of [['o9',' [O1] '],['o1','o9']]) {
+    const stats = evidenceDiagnostics();
+    const [r] = readVisualAssessments([{...face,category:'clutter',score:95,evidenceIds:ids,
+      explanation:'Two players compete.',action:'Dim [o1].'}],extraction,
+      ['O1','o9'].map(evidenceId=>({...mark,category:'clutter',evidenceId})),
+      regionRejectionCounts(),categoryDiagnostics(),stats);
+    assert.deepEqual(r.evidenceIds,['o1']);
+    assert.deepEqual(r.regions.map(b=>b.evidenceId),['o1']);
+    assert.deepEqual([r.partialEvidence,r.score,r.action,r.explanation],[true,undefined,undefined,undefined]);
+    assert.equal(stats.referenceFormats.unknownSlot,2);
+    assert.deepEqual(stats.regionReferences,{matched:1,unresolved:1});
+    assert.deepEqual([stats.matchedReferences,stats.unresolvedReferences],[1,1]);
+  }
+});
+
+test('canonical slots reject wrong kinds, label guesses, offsets and broken brackets',()=>{
+  const stats=evidenceDiagnostics();
+  const entries=evidenceIndex(extraction).entries;
+  for (const value of ['person','o 1','o01','[o1','1','object:1','o3','t2','o-1']) {
+    assert.equal(resolveReferences([value],entries,stats,false).items.length,0);
+  }
+  assert.equal(stats.referenceFormats.invalidSyntax,7);
+  assert.equal(resolveReferences(['[O0]'],entries,stats,true).items.length,0);
+  assert.equal(resolveReferences([' [T0] '],entries,stats,true).items[0].label,'Cheating');
+});
+
+test('a region with a real slot cannot validate an unknown parent and gets an independent diagnostic',()=>{
+  const stats=evidenceDiagnostics();
+  const [r]=readVisualAssessments([{...face,evidenceIds:['face']}],extraction,[mark],regionRejectionCounts(),categoryDiagnostics(),stats);
+  assert.equal(r.regions.length,0);
+  assert.equal(stats.assessmentIssues.UNKNOWN_EVIDENCE_ID,1);
+  assert.equal(stats.regionIssues.REGION_EVIDENCE_MISMATCH,1);
+  assert.equal(stats.referenceFormats.invalidSyntax,1);
+  const entries=evidenceIndex({visibleObjects:Array(17).fill('item')}).entries;
+  assert.equal(resolveReferences(['o16'],entries,stats,false).items.length,0);
+});

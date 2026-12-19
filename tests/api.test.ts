@@ -2839,8 +2839,12 @@ test('protected QA branch works without Redis, counts retries and never applies 
   const [responseEvent, validated] = events.map(line => JSON.parse(line));
   assert.equal(responseEvent.attempt, 2);
   assert.equal(responseEvent.stage, 'gemini_response');
-  const {evidenceChecks, availableCoreScores, availableVisualAssessments, missingVisual, missingCore,
+  const {completion, acceptedRecommendations, recommendationRejections, scoringRules, visualScores, notApplicable, evidenceChecks, availableCoreScores, availableVisualAssessments, missingVisual, missingCore,
     generatedRecommendations, visualEdits, optionalExperiments, rejectedRecommendations, scoringRuleCount, ...base} = validated;
+  assert.equal(completion,'partial');
+  assert.equal(acceptedRecommendations,0);
+  assert.deepEqual(recommendationRejections,{unsupportedOrIncomplete:0, conflictDuplicateOrLimit:0});
+  assert.deepEqual([scoringRules,visualScores,notApplicable],[[],{},[]]);
   assert.equal(evidenceChecks.validEvidence,1);
   assert.equal(evidenceChecks.regionIssues.REGION_EVIDENCE_MISMATCH,2);
   assert.deepEqual([availableCoreScores, availableVisualAssessments, missingVisual.length, missingCore.length],[0,0,6,5]);
@@ -3372,6 +3376,11 @@ test('indexed contract survives real SDK serialization and isolates auxiliary co
   const response=await submit();
   assert.equal(requests.length,1);
   const fields=requests[0].generationConfig.responseSchema.properties;
+  assert.deepEqual(Object.keys(fields).slice(0,3),['structuredExtraction','visualAssessments','visualRegions']);
+  const slots = fields.visualAssessments.items.properties.evidenceIds.items.enum;
+  assert.deepEqual(slots,fields.visualRegions.items.properties.evidenceId.enum);
+  assert.equal(new Set(slots).size,32);
+  assert.ok(slots.includes('o0') && slots.includes('t0') && !slots.includes('[t0]'));
   assert.equal(fields.visualAssessments.items.properties.evidenceIds.items.type,'STRING');
   assert.equal(fields.visualRegions.items.properties.evidenceId.type,'STRING');
   const d=(response.body as any).data;
@@ -3398,4 +3407,29 @@ test('V4 report separates optional tests, supported strengths and technical edit
     'Recommended improvements','Technical requirements','Test a tighter crop on spectator.']) assert.ok(markup.includes(label),label);
   assert.equal(markup.match(/type="checkbox"/g)?.length,3);
   assert.doesNotMatch(markup,/\[o[0-9]\]/);
+});
+
+test('seven sources support six independently linked categories and two boxes, with no invented edits', async t => {
+  const fixture = casinoFixture();
+  fixture.structuredExtraction.ocrText = ['Cheating'];
+  fixture.visualRegions = fixture.visualRegions.slice(0,2);
+  fixture.visualAssessments[3].evidenceIds = ['o2'];
+  Object.assign(fixture.visualAssessments[3], {action:'Move [o2] away from the glasses.'});
+  const {body} = await analyzeModelReply(t,JSON.stringify(fixture));
+  assert.equal(body.data.analysisCompletion,'complete');
+  assert.equal(body.data.coverage.visual,6);
+  assert.equal(body.data.visualAssessments.flatMap((r:any)=>r.regions).length,2);
+  assert.equal(body.data.qaFindings.length,1);
+  assert.equal(body.data.qaFindings[0].evidence[0].evidenceId,'o2');
+});
+
+test('unresolvable V4 rows cannot turn five valid core scores into a complete analysis',async t=>{
+  const fixture = casinoFixture();
+  for(const row of fixture.visualAssessments) row.evidenceIds = ['o65'];
+  const {body} = await analyzeModelReply(t,JSON.stringify(fixture));
+  assert.equal(body.data.analysisCompletion,'partial');
+  assert.equal(body.data.coverage.core,5);
+  assert.equal(body.data.coverage.visual,0);
+  assert.equal(body.data.visualAssessments.flatMap((r:any)=>r.regions).length,0);
+  assert.equal(body.data.qaFindings.length,0);
 });

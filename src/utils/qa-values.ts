@@ -51,7 +51,12 @@ export function compatibleQuantityContext(title: string, lines: string[], left: 
       .filter(m => mentionsQuantity(m[0], value));
     if (hits.length !== 1) return;
     const m = hits[0];
+    const before = text.slice(0,m.index);
     const after = text.slice(m.index! + m[0].length);
+    // A time, calendar date or a labeled background number is not a count.
+    if (/\d[:/]$/.test(before) || /^[:/]\d/.test(after) ||
+        /(?:roulette|rulet|serial|seri|timestamp|duration|model|s\/n)\s*[:#-]?\s*$/iu.test(before) ||
+        /^(?:\s*[×x]\s*(?:faster|speed|daha|hızlı)|\s*\?)/iu.test(after)) return;
     if (/^(19|20)\d{2}$/.test(m[0]) || /^[x×]/i.test(after) || /^%/.test(m[0])) return;
     if (/[\p{L}]/u.test(text[m.index! - 1] ?? '')) return;
     return /^\s*(minutes?|mins?|seconds?|secs?|hours?|kg|km|days?|years?|dakika|saat|yıl)\b/i

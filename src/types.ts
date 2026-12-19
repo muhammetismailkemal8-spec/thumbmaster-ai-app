@@ -304,6 +304,7 @@ export interface ViewerInstinctObservation {
 
 export interface AnalysisResult {
   visualEvidence?: VisualEvidence[];
+  analysisCompletion?: 'complete' | 'partial';
   coverage?: { core: number; visual: number; missingVisual: string[] };
   visualAssessments?: VisualAssessment[];
   reportVersion?: 2;
@@ -439,7 +440,7 @@ export interface ConceptResult {
 }
 
 export interface SavedAudit {
-  /** Account owning a new concept; absent for existing local-device history. */
+  /** Supabase account for a saved report. Absent for guest and unassigned device records. */
   ownerUserId?: string;
   id: string;
   timestamp: number;
@@ -464,6 +465,7 @@ export interface VisualAssessment {
   evidenceIds?: string[];
   intent?: 'strength' | 'experiment' | 'improve';
   category: typeof VISUAL_KEYS[number];
+  partialEvidence?: boolean;
   status: 'evaluated' | 'no_text' | 'difficult' | 'not_applicable' | 'insufficient';
   confidence: 'low' | 'medium' | 'high';
   evidence?: string;
