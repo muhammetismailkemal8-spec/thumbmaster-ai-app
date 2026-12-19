@@ -2799,13 +2799,32 @@ test('protected QA branch works without Redis, counts retries and never applies 
     if (calls === 1 || calls === 5) return Response.json({ error: { code: 503 } }, { status: 503 });
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
       structuredExtraction: { visibleObjects: ['chair'] }, conceptTitle: 'Sample',
+      ...(calls === 2 ? {
+        visualAssessments: [
+          { category:'attention', status:'evaluated', confidence:'high', evidence:'A chair' },
+          { category:'readability', status:'evaluated', confidence:'high', evidence:'chair' },
+          { category:'clutter', status:'evaluated', confidence:'low', evidence:'chair' },
+        ],
+        visualRegions: [
+          ...Array.from({length:9}, (_,i) => ({
+            category:'attention', evidence:'CHAIR', box_2d:[i*100,50,i*100+80,200],
+          })),
+          { category:'attention', evidence:'the chair', box_2d:[0,50,80,200] },
+          { category:'attention', evidence:'chair', box_2d:[100,50,0,200] },
+          { category:'attention', evidence:'PRIVATE_SIGNAL', box_2d:[0,50,80,200] },
+          { category:'attention', box_2d:[0,50,80,200] },
+          { category:'readability', evidence:'chair', box_2d:[0,50,80,200] },
+          { category:'clutter', evidence:'chair', box_2d:[0,50,80,200] },
+          { category:'visualFocus', evidence:'chair', box_2d:[0,50,80,200] },
+        ],
+      } : {}),
     }) }] } }] });
   });
   async function submit(index: number) {
     const res = createResponse();
     await routes[index].default({ method: 'POST', ip: '192.0.2.11',
       headers: index ? { authorization: 'Bearer fixture' } : {},
-      body: { videoTitle: 'Sample', videoTopic: 'Test' } }, res);
+      body: { videoTitle: 'Sample', videoTopic: 'Test', ...(!index ? {imageBase64:'data:image/png;base64,' + fixturePng} : {}) } }, res);
     return res;
   }
   for (const i of [1, 2]) assert.equal((await submit(i)).statusCode, 403);
@@ -2820,8 +2839,11 @@ test('protected QA branch works without Redis, counts retries and never applies 
   assert.equal(responseEvent.attempt, 2);
   assert.equal(responseEvent.stage, 'gemini_response');
   assert.deepEqual(validated, { operation: 'analyze-thumbnail', stage: 'analysis_validated',
-    acceptedRegions: 0, rejectedRegions: 0, missingScoreCount: 5, findingCount: 0, qaAvailable: true });
-  assert.doesNotMatch(events.join(''), /Sample|chair|fixture|Bearer|mock-only/);
+    acceptedRegions: 8, rejectedRegions: 8, missingScoreCount: 5, findingCount: 0, qaAvailable: true,
+    regionRejections: { EVIDENCE_MISMATCH: 2, INVALID_COORDINATES: 1, CATEGORY_MISMATCH: 1,
+      LOW_CONFIDENCE: 1, MISSING_OCR_EVIDENCE: 1, DUPLICATE_REGION: 1, REGION_LIMIT_EXCEEDED: 1 } });
+  assert.equal((first.body as any).data.visualAssessments[0].regions.length, 8);
+  assert.doesNotMatch(events.join(''), /Sample|chair|fixture|Bearer|mock-only|PRIVATE_SIGNAL|iVBOR/i);
   assert.ok(Array.isArray((first.body as any).data.qaFindings));
   for (const i of [1, 2]) assert.equal((await submit(i)).statusCode, 200);
   assert.equal((await submit(0)).statusCode, 429);

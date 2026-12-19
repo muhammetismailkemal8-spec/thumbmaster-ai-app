@@ -27,30 +27,72 @@ export const visualRegionSchema = {
   }, required: ['category','evidence','box_2d'] },
 };
 
-export function readVisualAssessments(rows: unknown, extraction: any, regions?: unknown): VisualAssessment[] {
-  if (!Array.isArray(rows)) return [];
+// NFC preserves meaningful distinctions such as m² vs m2. Keys never replace the quotes.
+const textKey = (value: string) => value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
+const objectKey = (key: string) => key.replace(/^(?:a|an|the) (?=\p{L})/u, '');
+
+export function visualEvidenceLookup(extraction?: { ocrText?: string[]; visibleObjects?: string[] }) {
+  const ocr = new Set((extraction?.ocrText ?? []).map(textKey).filter(Boolean));
+  const objects = new Set((extraction?.visibleObjects ?? []).map(s => objectKey(textKey(s))).filter(Boolean));
+  return (value: string, category: string) => {
+    const key = textKey(value);
+    if (ocr.has(key)) return key;
+    const label = objectKey(key);
+    return category !== 'readability' && objects.has(label) ? label : undefined;
+  };
+}
+
+export function regionRejectionCounts() {
+  return {
+    EVIDENCE_MISMATCH: 0, INVALID_COORDINATES: 0, CATEGORY_MISMATCH: 0, LOW_CONFIDENCE: 0,
+    MISSING_OCR_EVIDENCE: 0, DUPLICATE_REGION: 0, REGION_LIMIT_EXCEEDED: 0,
+  };
+}
+
+type Rejection = keyof ReturnType<typeof regionRejectionCounts>;
+
+export function readVisualAssessments(rows: unknown, extraction: any, regions?: unknown,
+  rejected = regionRejectionCounts()): VisualAssessment[] {
   const ocr = extraction?.ocrText ?? [];
-  const visible = new Set([...ocr, ...(extraction?.visibleObjects ?? [])]);
+  const lookup = visualEvidenceLookup(extraction);
+  const flat = Array.isArray(regions) ? regions : undefined;
+  const byCategory = new Map<string, any[]>();
+  for (const box of flat ?? []) {
+    if (!VISUAL_KEYS.includes(box?.category)) { rejected.CATEGORY_MISMATCH++; continue; }
+    if (!byCategory.has(box.category)) byCategory.set(box.category, []);
+    byCategory.get(box.category)!.push(box);
+  }
   const valid = (s: unknown, max: number): s is string =>
     typeof s === 'string' && !!s.trim() && s.length <= max;
   const results: VisualAssessment[] = [];
   let count = 0;
-  for (const row of rows) {
+  for (const row of Array.isArray(rows) ? rows : []) {
     if (!VISUAL_KEYS.includes(row?.category) || results.some(r => r.category === row.category)) continue;
     const { category, confidence, status, evidence, explanation, action, score } = row;
     const result: VisualAssessment = { category, confidence: 'low', status: 'insufficient', regions: [] };
     results.push(result);
-    if (!['medium','high'].includes(confidence) || extraction?.confidenceLevel?.toLowerCase() === 'low') continue;
+    const boxes = flat ? byCategory.get(category) ?? [] : Array.isArray(row.boxes) ? row.boxes : [];
+    byCategory.delete(category);
+    const rejectAll = (reason: Rejection) => { rejected[reason] += boxes.length; };
+    if (!['medium','high'].includes(confidence) || extraction?.confidenceLevel?.toLowerCase() === 'low') {
+      rejectAll('LOW_CONFIDENCE');
+      continue;
+    }
+    const mismatch = category === 'readability' && !ocr.some((s: string) => s.trim())
+      ? 'MISSING_OCR_EVIDENCE' : 'EVIDENCE_MISMATCH';
     result.confidence = confidence;
     const textAbsent = category === 'readability' && !ocr.length &&
       (status === 'no_text' || (status === 'not_applicable' && extraction?.thumbnailTextAmount === 'none'));
     if (status === 'not_applicable' || textAbsent) {
       result.status = textAbsent ? 'no_text' : 'not_applicable';
+      rejectAll(mismatch);
       continue;
     }
-    const grounded = (s: unknown) => valid(s, limits.evidence) && visible.has(s) &&
-      (category !== 'readability' || ocr.includes(s));
-    if (!grounded(evidence) || !(status === 'evaluated' || (category === 'readability' && status === 'difficult'))) continue;
+    if (!valid(evidence, limits.evidence) || !lookup(evidence, category) ||
+        !(status === 'evaluated' || (category === 'readability' && status === 'difficult'))) {
+      rejectAll(mismatch);
+      continue;
+    }
     result.status = status;
     result.evidence = evidence;
     if (valid(explanation, limits.description)) result.explanation = explanation;
@@ -62,16 +104,20 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
         !/\b(?:add|remove|replace|delete|ctr|guarantee|better|attractive)\b/i.test(action) &&
         /\b(enlarge|move|align|simplify|isolate|separate|dim|increase|reduce|brighten|darken)\b/i.test(action))
       result.action = action;
-    const boxes = Array.isArray(regions) ? regions.filter(box => box?.category === category)
-      : Array.isArray(row.boxes) ? row.boxes : [];
+    const seen = new Set<string>();
     for (const box of boxes) {
-      if (count >= limits.regions || !grounded(box?.evidence)) continue;
+      const key = valid(box?.evidence, limits.evidence) && lookup(box.evidence, category);
+      if (!key) { rejected[mismatch]++; continue; }
       const region = fromGeminiBox(box.box_2d);
-      if (region) {
-        result.regions.push({ ...region, evidence: box.evidence, source: 'model' });
-        count++;
-      }
+      if (!region) { rejected.INVALID_COORDINATES++; continue; }
+      const identity = JSON.stringify([key, region.x, region.y, region.width, region.height]);
+      if (seen.has(identity)) { rejected.DUPLICATE_REGION++; continue; }
+      seen.add(identity);
+      if (count >= limits.regions) { rejected.REGION_LIMIT_EXCEEDED++; continue; }
+      result.regions.push({ ...region, evidence: box.evidence, source: 'model' });
+      count++;
     }
   }
+  for (const unmatched of byCategory.values()) rejected.CATEGORY_MISMATCH += unmatched.length;
   return results;
 }

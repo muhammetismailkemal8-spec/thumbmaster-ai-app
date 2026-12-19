@@ -106,3 +106,44 @@ test('a quoted digit in OCR does not block a specific readability edit or permit
     assert.deepEqual(smartPlan(findings,englishTranslations).map(item => item.action), action === edit ? [edit] : []);
   }
 });
+
+const pair = (evidence: string, category = 'attention') => [100, 500].map(x =>
+  ({ category, evidence, box_2d: [100, x, 300, x + 200] }));
+
+test('visual evidence matches full object labels without rewriting either quote', () => {
+  for (const [source, quote] of [['laptop','Laptop'],['laptop','LAPTOP'],['laptop','a laptop'],
+    ['the laptop','laptop'],['apple','An apple'],['red laptop','  THE  red\t laptop '],
+    ['café','CAFE\u0301']]) {
+    const [item] = readVisualAssessments([{...row,evidence:quote}],{visibleObjects:[source]},pair(quote));
+    assert.equal(item.evidence, quote);
+    assert.deepEqual(item.regions.map(r=>r.evidence),[quote,quote]);
+  }
+});
+
+test('OCR keeps articles and meaningful symbols, and objects do not match partial labels', () => {
+  for (const [source, quote] of [['laptop','desktop'],['iPhone 15','iPhone 16'],['5 tools','7 tools'],
+    ['red laptop','blue laptop'],['laptop','laptop stand'],['10%','10$'],['Pro','Pro Max'],['C','C++'],['m²','m2']]) {
+    for (const category of ['attention','readability']) {
+      const [item] = readVisualAssessments([{...row,category,evidence:source}],
+        {visibleObjects:[source],ocrText:[source]},pair(quote,category));
+      assert.equal(item.regions.length,0);
+    }
+  }
+  const [item] = readVisualAssessments([{...row,category:'readability',evidence:'5 TOOLS'}],
+    {ocrText:['5 tools'],visibleObjects:['the 5 tools']},
+    [...pair('the 5 tools','readability'), ...pair(' 5  Tools ','readability')]);
+  assert.deepEqual(item.regions.map(r=>r.evidence),[' 5  Tools ',' 5  Tools ']);
+});
+
+test('object articles match through QA and Smart Plan while independent scores stay intact', () => {
+  const structuredExtraction = {visibleObjects:['laptop']};
+  const reviews = readVisualAssessments([{...row,category:'clutter',score:61,evidence:'Laptop',
+    explanation:'Edges are busy.',action:'Dim the laptop behind the label.'},
+    {...row,category:'emotionalImpact',score:82,evidence:'the laptop'}],
+    structuredExtraction,pair('a laptop','clutter'));
+  assert.deepEqual(reviews.map(r=>r.score),[61,82]);
+  const findings = getAnalyzeQaFindings({hasImage:true,structuredExtraction,reviews})!;
+  assert.equal(findings[0].evidence[0].region?.x,0.1);
+  assert.equal(findings[0].evidence[0].value,'Laptop');
+  assert.deepEqual(smartPlan(findings, englishTranslations).map(r=>r.findingId),[findings[0].id]);
+});

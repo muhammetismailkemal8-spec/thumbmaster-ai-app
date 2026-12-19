@@ -1,3 +1,4 @@
+import { visualEvidenceLookup } from './_visual-assessments.js';
 import { mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { qaRuleKey } from '../src/utils/qa-identity.js';
 import { isEstimatedQaRegion } from '../src/utils/qa-regions.js';
@@ -265,13 +266,16 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
   }
   // Only one edit per target. Conflicting suggestions need review, not two checkboxes.
   const reviews = (input.reviews ?? []).filter(r => r.action && r.evidence && r.explanation && designCategories.has(r.category));
+  const lookup = visualEvidenceLookup(input.structuredExtraction);
+  const reviewTarget = (review: VisualAssessment) =>
+    lookup(review.evidence!, review.category) ?? canonical(review.evidence!);
   for (const review of reviews) {
-    const target = canonical(review.evidence!);
-    if (reviews.some(other => other !== review && canonical(other.evidence!) === target && other.action !== review.action) ||
+    const target = reviewTarget(review);
+    if (reviews.some(other => other !== review && reviewTarget(other) === target && other.action !== review.action) ||
         [...findings.values()].some(item => item.evidence.some(e => canonical(e.value) === target))) continue;
     const category = review.category as QaCategory;
     const fingerprint = createHash('sha256').update(JSON.stringify([category,target])).digest('hex');
-    const region = review.regions.find(r => canonical(r.evidence) === target);
+    const region = review.regions.find(r => (lookup(r.evidence, review.category) ?? canonical(r.evidence)) === target);
     findings.set(fingerprint, {
       id: 'qa-' + fingerprint, fingerprint, category, ruleKey: qaRuleKey(category), confidence: 'medium',
       severity: 'major', checkType: 'ai_assessment', description: review.explanation!, recommendedAction: review.action,
