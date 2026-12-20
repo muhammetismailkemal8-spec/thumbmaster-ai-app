@@ -3562,6 +3562,23 @@ test('audit: model cannot inject owner, history, client or unrecognized root fie
   for(const field of ['ownerUserId','uploadedImage','clientOnlyState']) assert.ok(!Object.hasOwn(body.data,field));
 });
 
+test('audit: switching account in the same turn as a click never sends the earlier report under the new session',async()=>{
+  const {createConceptClient}=await import('../src/auth/concept-client.js');
+  const fixture=mockConceptAuth();
+  let calls=0;
+  const client=createConceptClient(fixture.auth,()=>{},async()=>{
+    calls++;
+    return Response.json({success:true,data:{conceptTitle:'Example'}});
+  });
+  await client.ready;
+  const {data:{session}}=await fixture.auth.getSession();
+  const pending=client.generate({videoTitle:'First account'});
+  fixture.setSession({...session,user:{...session!.user,id:'second'}});
+  assert.equal(await pending,null);
+  assert.equal(calls,0);
+  client.dispose();
+});
+
 test('audit: title keywords alone cannot impose a category cap without a matching extracted topic',async()=>{
   const {validateAndEnforceScoreConsistency}=await import('../api/_lib.js');
   for(const [category,videoTitle,mainTopic] of [

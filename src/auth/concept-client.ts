@@ -46,8 +46,10 @@ export function createConceptClient(
     throw new ConceptRequestError('session_expired');
   }
   async function run(payload: { videoTitle?: string; videoTopic?: string; videoContext?: string }) {
-    await ready;
+    // Capture the account at the click, before yielding to any queued auth change.
     const initialEpoch = epoch;
+    await ready;
+    if (disposed || initialEpoch !== epoch) return null;
     const { data, error } = await auth.getSession().catch(() => { throw new ConceptRequestError('auth_unavailable'); });
     if (!disposed && !userId && initialEpoch !== epoch && error) throw new ConceptRequestError('session_expired');
     if (disposed || initialEpoch !== epoch) return null;
@@ -67,6 +69,7 @@ export function createConceptClient(
     const generation = epoch;
     const controller = new AbortController();
     abort = controller;
+    const deadline = setTimeout(() => controller.abort(), 45_000);
     try {
       const response = await request('/api/generate-thumbnail-concept', {
         method: 'POST', redirect: 'error', signal: controller.signal,
@@ -90,7 +93,10 @@ export function createConceptClient(
       if (disposed || generation !== epoch) return null;
       if (error instanceof ConceptRequestError) throw error;
       throw new ConceptRequestError('request_failed');
-    } finally { if (abort === controller) abort = null; }
+    } finally {
+      clearTimeout(deadline);
+      if (abort === controller) abort = null;
+    }
   }
   return {
     ready,

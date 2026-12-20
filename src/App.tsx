@@ -30,7 +30,7 @@ export default function App() {
   const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<AppView>('app');
   const historyGeneration = useRef(0);
-  const analysisPending = useRef(false);
+  const analysisPending = useRef<AbortController | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -42,6 +42,13 @@ export default function App() {
   const [historyWarning, setHistoryWarning] = useState(false);
   const [identityReady, setIdentityReady] = useState(false);
   const [verifiedId, setVerifiedId] = useState<string | null>(null);
+
+  const invalidateRequests = React.useCallback(() => {
+    historyGeneration.current++;
+    analysisPending.current?.abort();
+    analysisPending.current = null;
+    setIsLoading(false);
+  }, []);
 
   const [authClient, setAuthClient] = useState<SupabaseClient | null>(null);
   const conceptClient = useRef<ReturnType<typeof createConceptClient> | null>(null);
@@ -60,7 +67,7 @@ export default function App() {
       const controller = createConceptClient(client.auth, id => {
         if (stopped) return;
         setSessionExpired(false);
-        historyGeneration.current++;
+        invalidateRequests();
         setVerifiedId(null);
         setSavedAudits([]);
         setHistoryWarning(false);
@@ -76,7 +83,7 @@ export default function App() {
       if (!stopped) setIdentityReady(true);
     }).catch(() => { if (!stopped) { setAuthUnavailable(true); setIdentityReady(true); } });
     return () => { stopped = true; conceptClient.current?.dispose(); conceptClient.current = null; };
-  }, [authRetry]);
+  }, [authRetry, invalidateRequests]);
   // getSession drives the SDK sign-in UI. Verify the owner with Supabase before
   // revealing stored account reports, including on a restored browser session.
   useEffect(() => {
@@ -90,29 +97,56 @@ export default function App() {
     return () => { stale = true; };
   }, [authClient,authUserId]);
   const historyReady = identityReady && verifiedId === authUserId;
+  // Verification can complete while an analysis is in flight.
+  const historyOwner = useRef<string | null | undefined>(undefined);
+  const openReports = useRef<{analysis?: string; concept?: string}>({});
+  useEffect(() => {
+    openReports.current = {analysis: currentAnalysis?.id, concept: currentConcept?.id};
+  }, [currentAnalysis, currentConcept]);
+  useEffect(() => {
+    historyOwner.current = historyReady ? authUserId : undefined;
+  }, [historyReady, authUserId]);
   useEffect(() => {
     if (!historyReady) return;
     const load = () => {
       try {
         const history = readAudits(localStorage.getItem(historyKey));
         setSkipped(history.skipped);
-        setSavedAudits(visibleAudits(history.audits,authUserId));
+        const visible = visibleAudits(history.audits,authUserId);
+        setSavedAudits(visible);
+        return visible;
       } catch { setHistoryWarning(true); }
     };
     load();
-    const sync = (event: StorageEvent) => { if (!event.key || event.key === historyKey) load(); };
+    const sync = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== historyKey) return;
+      if (event.storageArea !== localStorage) return;
+      const current = load();
+      if (!current || (!openReports.current.analysis && !openReports.current.concept)) return;
+      const previous = visibleAudits(readAudits(event.oldValue).audits,authUserId);
+      const deleted = (id?: string) => !!id && !current.some(a => a.id === id) &&
+        (event.key === null || previous.some(a => a.id === id));
+      if (deleted(openReports.current.analysis)) {
+        invalidateRequests();
+        setCurrentAnalysis(null);
+      }
+      if (deleted(openReports.current.concept)) {
+        setCurrentConcept(null);
+        setActiveTab(tab => tab === 'concept' ? 'app' : tab);
+      }
+    };
     window.addEventListener('storage',sync);
     return () => window.removeEventListener('storage',sync);
-  }, [historyReady,authUserId]);
+  }, [historyReady,authUserId,invalidateRequests]);
   const accountAudits = visibleAudits(savedAudits,authUserId);
   const saveAudit = (audit: SavedAudit) => {
-    if (!historyReady) { setHistoryWarning(true); return; }
+    if (historyOwner.current !== authUserId) { setHistoryWarning(true); return; }
     setSavedAudits(prev => [audit,...prev]);
     try { updateHistory(localStorage,authUserId,{add:audit}); }
     catch { setHistoryWarning(true); }
   };
 
-  const postApiJson = async (url: string, payload: any) => {
+  const postApiJson = async (url: string, payload: any, signal: AbortSignal) => {
     const response = await fetch(url, {
       method: 'POST',
       headers: {
@@ -120,7 +154,7 @@ export default function App() {
         Accept: 'application/json',
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(45_000),
+      signal,
     });
 
     let resData: any = null;
@@ -136,7 +170,7 @@ export default function App() {
     }
 
     if (!response.ok || resData?.success !== true || !resData.data || typeof resData.data !== 'object' ||
-        Array.isArray(resData.data) || (resData.data.qaFindings != null && !Array.isArray(resData.data.qaFindings))) {
+        Array.isArray(resData.data) || !Object.keys(resData.data).length || (resData.data.qaFindings != null && !Array.isArray(resData.data.qaFindings))) {
       const messages = new Map([
         ['insufficient_observations', 'There was too little visual evidence. Try a clearer thumbnail.'],
         ['preview_limit', t.analysisPreviewLimit],
@@ -168,9 +202,12 @@ export default function App() {
 
   const handleFormSubmit = async (input: VideoInput) => {
     if (analysisPending.current) return;
-    analysisPending.current = true;
+    const controller = new AbortController();
+    analysisPending.current = controller;
+    const timeout = setTimeout(() => controller.abort(new DOMException('Timeout','TimeoutError')), 45_000);
     setCurrentAnalysis(null);
-    const generation = historyGeneration.current;
+    setCurrentConcept(null);
+    const generation = ++historyGeneration.current;
     setIsLoading(true);
     setErrorMessage(null);
 
@@ -182,7 +219,7 @@ export default function App() {
         targetAudience: input.targetAudience,
         category: input.category,
         imageBase64: input.thumbnailImage,
-      });
+      }, controller.signal);
 
       if (historyGeneration.current !== generation) return;
       const analysisId = crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -215,18 +252,22 @@ export default function App() {
 
       saveAudit(newAudit);
     } catch (err: any) {
+      if (historyGeneration.current !== generation) return;
       console.error('Thumbnail analysis failed.');
-      if (historyGeneration.current === generation) setErrorMessage(err instanceof AnalysisFailure ? err.message :
+      setErrorMessage(err instanceof AnalysisFailure ? err.message :
         err?.name === 'TimeoutError' ? t.analysisTimedOut : t.analysisConnection);
     } finally {
-      analysisPending.current = false;
-      setIsLoading(false);
+      clearTimeout(timeout);
+      if (analysisPending.current === controller) {
+        analysisPending.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
   const handleSelectAudit = (audit: SavedAudit) => {
     if (!historyReady || !accountAudits.includes(audit)) return;
-    historyGeneration.current++;
+    invalidateRequests();
     setErrorMessage(null);
     if (audit.analysis) {
       setCurrentAnalysis({ ...audit.analysis, id: audit.id, uploadedImage: audit.analysis.uploadedImage || audit.thumbnailUrl });
@@ -243,7 +284,7 @@ export default function App() {
     if (!confirm(t.confirmClearHistory)) return;
     try {
       updateHistory(localStorage,authUserId,{remove:accountAudits.map(a => a.id)});
-      historyGeneration.current++;
+      invalidateRequests();
       setSkipped(false);
       const cleared: SavedAudit[] = [];
       setHistoryWarning(false);
@@ -259,7 +300,10 @@ export default function App() {
     try {
       updateHistory(localStorage,authUserId,{remove:[id]});
       setSavedAudits((prev) => prev.filter((item) => item.id !== id));
-      if (currentAnalysis?.id === id) setCurrentAnalysis(null);
+      if (currentAnalysis?.id === id) {
+        invalidateRequests();
+        setCurrentAnalysis(null);
+      }
       if (currentConcept?.id === id) setCurrentConcept(null);
     } catch {
       window.alert(t.historyStorageUnavailable);
@@ -289,8 +333,8 @@ export default function App() {
         <ConceptAccount client={authClient} signedIn={Boolean(authUserId)} open={authOpen} setOpen={setAuthOpen}
           unavailable={authUnavailable} retry={() => setAuthRetry(value => value + 1)}
           onSignOut={async () => { await conceptClient.current?.signOut(); }} />
-        {activeTab === 'app' && (
-          <div className="py-8 space-y-10">
+        {(activeTab === 'app' || isLoading || errorMessage) && (
+          <div hidden={activeTab !== 'app'} className="py-8 space-y-10">
             {/* Form Inputs */}
             <ThumbnailForm key={authVersion} onSubmit={handleFormSubmit} isLoading={isLoading} />
 
@@ -316,6 +360,8 @@ export default function App() {
                       response = await conceptClient.current.generate({ videoTitle: source.videoTitle,
                         videoTopic: source.videoTopic, videoContext: source.videoContext });
                     } catch (error) {
+                      if (generation !== historyGeneration.current &&
+                          !(error instanceof ConceptRequestError && error.code === 'session_expired' && historyOwner.current == null)) return;
                       if (error instanceof ConceptRequestError && ['sign_in_required', 'session_expired'].includes(error.code)) {
                         setSessionExpired(error.code === 'session_expired');
                         setAuthOpen(true);
