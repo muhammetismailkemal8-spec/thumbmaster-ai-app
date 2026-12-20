@@ -57,10 +57,17 @@ export function compatibleQuantityContext(title: string, lines: string[], left: 
     if (/\d[:/]$/.test(before) || /^[:/]\d/.test(after) ||
         /(?:roulette|rulet|serial|seri|timestamp|duration|model|s\/n)\s*[:#-]?\s*$/iu.test(before) ||
         /^(?:\s*[×x]\s*(?:faster|speed|daha|hızlı)|\s*\?)/iu.test(after)) return;
+    if (/[€$£%]\s*$/.test(before) || /^\s+[%€$£]/.test(after) ||
+        /\d[-–.]$/.test(before) || /^[-–.]\d/.test(after) ||
+        /^\s*\[?(?:unreadable|blurred|unclear|illegible|okunamıyor)\b/i.test(after)) return;
     if (/^(19|20)\d{2}$/.test(m[0]) || /^[x×]/i.test(after) || /^%/.test(m[0])) return;
     if (/[\p{L}]/u.test(text[m.index! - 1] ?? '')) return;
-    return /^\s*(minutes?|mins?|seconds?|secs?|hours?|kg|km|days?|years?|dakika|saat|yıl)\b/i
-      .exec(after)?.[1].toLowerCase().replace(/s$/, '') ?? 'count';
+    const unit = /^\s*(minutes?|mins?|seconds?|secs?|hours?|days?|years?|dakika|saniye|saat|gün|yıl|kg|km|mph|kph|cm|mm|mg|ml|lb|ft|fps|mb|gb|tb|m|g|l|s|hr|hz)(?!\p{L})/iu.exec(after)?.[1].toLowerCase();
+    if (!unit) return 'count';
+    if (['minutes','minute','min','mins','dakika'].includes(unit)) return 'minute';
+    if (['seconds','second','sec','secs','saniye','s'].includes(unit)) return 'second';
+    if (['hours','hour','hr','saat'].includes(unit)) return 'hour';
+    return ({days:'day',gün:'day',years:'year',yıl:'year'} as Record<string,string>)[unit] ?? unit;
   };
   const first = role(title,left);
   return !!first && first === role(lines.join(' '),right);

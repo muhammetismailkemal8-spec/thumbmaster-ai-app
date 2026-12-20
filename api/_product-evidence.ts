@@ -3,7 +3,7 @@ import { qaValuesDiffer } from '../src/utils/qa-values.js';
 // Run after response shape validation, before both scoring and QA adaptation.
 // Keep punctuation between words flexible, but never match "15" inside "150".
 function containsLabel(text: string, value: string) {
-  const words = (s: string) => s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = (s: string) => s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}+#]+/gu) ?? [];
   const target = words(value).join('');
   if (!target) return false;
   let sequence = '';

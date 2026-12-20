@@ -57,7 +57,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
   const strength = data.visualAssessments?.find(r => r.intent === 'strength' && r.evidence && r.explanation);
   const topIssue = grouped.find(g => g.finding.severity === 'critical')?.finding ?? plan[0]?.finding ??
     grouped.find(g => g.finding.severity === 'major')?.finding;
-  const firstEdit = plan.find(item => item.finding === topIssue);
+  const firstEdit = plan.find(item => item.finding === topIssue) ?? plan[0];
   const technical = plan.filter(item => item.finding.checkType === 'browser_image_measurement').length;
   const groups = qaStatusOrder.map(status => ({
     status, findings: grouped.filter(({finding}) => qaStatusBySeverity[finding.severity] === status),
@@ -385,7 +385,11 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
             </div>
           )}
 
-          {Number.isFinite(data.overallCtrScore) && (
+          {Number.isFinite(data.overallCtrScore) && [
+            data.visualImpact ?? data.visualHierarchyScore, data.readability ?? data.readabilityScore,
+            data.curiosity ?? data.emotionScore, data.clarity ?? data.focalPointScore,
+            data.titleThumbnailAlignment ?? data.titleSynergyScore,
+          ].every(Number.isFinite) && !data.defaultedScores?.length && (
           <div className="space-y-3">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between text-xs text-slate-400 px-1 gap-1">
               <span className="font-semibold text-slate-300">Deterministic Scoring Breakdown (Weighted Sum = Overall Score)</span>
@@ -431,11 +435,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
                   weight: '30%',
                   score: data.titleThumbnailAlignment ?? data.titleSynergyScore ?? 0,
                   icon: Sparkles,
-                  desc: (data.titleThumbnailAlignment ?? data.titleSynergyScore ?? 0) < 40
-                    ? 'Severe Mismatch'
-                    : (data.titleThumbnailAlignment ?? data.titleSynergyScore ?? 0) < 60
-                    ? 'Semantic Gap'
-                    : 'Complementary Synergy',
+                  desc: t.visualNames.titleMatch,
                   isWarning: (data.titleThumbnailAlignment ?? data.titleSynergyScore ?? 0) < 40,
                 },
               ].map((metric, idx) => (
@@ -478,7 +478,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
                           ? 'bg-emerald-500'
                           : 'bg-emerald-600'
                       }`}
-                      style={{ width: `${Math.max(3, Math.min(100, metric.score))}%` }}
+                      style={{ width: `${Math.max(0, Math.min(100, metric.score))}%` }}
                     />
                   </div>
 
@@ -515,32 +515,11 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
               {/* Verdict Badge */}
               {(() => {
                 const alignScore = data.titleThumbnailAlignment ?? data.titleSynergyScore;
-                if (alignScore === undefined) return <span>{t.reviewStatus.unavailable}</span>;
-                const rawVerdict = data.alignmentDetails?.verdict || '';
-                const verdict = rawVerdict.toUpperCase();
-
-                let badgeConfig = {
-                  label: `${alignScore}/100 Synergy`,
-                  bg: 'bg-slate-800 text-slate-300 border-slate-700',
-                };
-
-                if (verdict.includes('PERFECT') || alignScore >= 90) {
-                  badgeConfig = { label: 'High estimated alignment (90–100)', bg: 'bg-emerald-950/90 text-emerald-300 border-emerald-500/50' };
-                } else if (verdict.includes('COMPLEMENTARY') || verdict.includes('REPRESENTATIVE')) {
-                  badgeConfig = { label: 'Complementary / Representative Moment (75-95)', bg: 'bg-teal-950/90 text-teal-300 border-teal-500/50' };
-                } else if (verdict.includes('STRONG') || alignScore >= 75) {
-                  badgeConfig = { label: 'Strong Congruence (75-89)', bg: 'bg-teal-950/90 text-teal-300 border-teal-500/50' };
-                } else if (verdict.includes('MODERATE') || alignScore >= 51) {
-                  badgeConfig = { label: 'Moderate Alignment (51-74)', bg: 'bg-amber-950/90 text-amber-300 border-amber-500/50' };
-                } else if (verdict.includes('WEAK') || verdict.includes('ABSTRACT') || alignScore >= 26) {
-                  badgeConfig = { label: 'Weak / Abstract Metaphor (26-50)', bg: 'bg-orange-950/90 text-orange-300 border-orange-500/50' };
-                } else {
-                  badgeConfig = { label: 'Direct Contradiction / Unrelated (0-25)', bg: 'bg-rose-950/90 text-rose-300 border-rose-500/50' };
-                }
-
+                if (!Number.isFinite(alignScore) || data.defaultedScores?.includes('titleThumbnailAlignment'))
+                  return <span>{t.reviewStatus.unavailable}</span>;
                 return (
-                  <span className={`text-xs px-3 py-1.5 rounded-full font-bold border ${badgeConfig.bg}`}>
-                    {badgeConfig.label}
+                  <span className="text-xs px-3 py-1.5 rounded-full font-bold border bg-slate-800 text-slate-300 border-slate-700">
+                    {t.visualNames.titleMatch} · {alignScore}/100
                   </span>
                 );
               })()}

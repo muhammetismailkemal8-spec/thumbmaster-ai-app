@@ -1,4 +1,5 @@
 import { evidenceIndex, evidenceDiagnostics, referenceSlots, resolveReferences } from './_visual-evidence.js';
+import { reliableExtraction } from './_model-response.js';
 import { Type } from '@google/genai';
 import { VISUAL_KEYS, VISUAL_LIMITS as limits, type VisualAssessment, type VisualEvidence } from '../src/types.js';
 import { fromGeminiBox } from '../src/utils/qa-regions.js';
@@ -133,7 +134,7 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
     const boxes = byCategory.get(category) ?? nested;
     byCategory.delete(category);
     const rejectAll = (reason: Rejection) => { rejected[reason] += boxes.length; };
-    if (!['medium','high'].includes(confidence) || extraction?.confidenceLevel?.toLowerCase() === 'low') {
+    if (!['medium','high'].includes(confidence) || !reliableExtraction(extraction?.confidenceLevel)) {
       rejectAll('LOW_CONFIDENCE');
       continue;
     }
@@ -151,7 +152,7 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
     const refs = indexed ? resolveReferences(row.evidenceIds, index.entries, stats, category === 'readability') : undefined;
     const evidence = indexed ? refs?.items[0]?.label : row.evidence;
     // A mixed row may locate individual items but cannot support a joint claim or an edit.
-    const partial = refs?.error && refs.items.length > 0 && refs.error !== 'DUPLICATE_EVIDENCE_ID'
+    const partial = refs?.error && refs.items.length > 0 && (refs.error !== 'DUPLICATE_EVIDENCE_ID' || refs.items.length > 1)
       ? refs.error : undefined;
     if (partial) stats.assessmentIssues[partial]++;
     const issue = status !== 'evaluated' && !(category === 'readability' && status === 'difficult')
@@ -182,13 +183,19 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
       result.status = status;
     }
     result.evidence = evidence;
-    if (!partial && valid(explanation, limits.description)) result.explanation = explanation;
+    if (!partial && valid(explanation, limits.description)) {
+      const prose = refs ? resolveProse(explanation, refs.items) : explanation;
+      if (valid(prose, limits.description)) result.explanation = prose;
+    }
     if (!partial && ['clutter','emotionalImpact'].includes(category) && Number.isFinite(score) && score >= 0 && score <= 100)
       result.score = Math.round(score);
     if (result.explanation && row.intent === 'strength') result.intent = 'strength';
     if (result.explanation && valid(row.action, limits.description) &&
         (row.intent === undefined || row.intent === 'improve' || row.intent === 'experiment')) {
-      const action = supportedAction(row.action, evidence, refs?.items);
+      const ambiguous = [...index.entries.values()].filter(item =>
+        lookup(item.label, category) === lookup(evidence, category)).length > 1;
+      const action = ambiguous && !(refs && row.action.includes('[')) ? undefined :
+        supportedAction(row.action, evidence, refs?.items);
       if (action) {
         result.action = action;
         result.intent = row.intent === 'experiment' || /^\s*(test|try|experiment)\b/i.test(action) ? 'experiment' : 'improve';
@@ -227,6 +234,18 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
   return results;
 }
 
+// Render only references from this assessment. Never substitute arbitrary labels
+// from another category or re-interpret brackets in the extracted label itself.
+function resolveProse(raw: string, refs: VisualEvidence[]) {
+  let invalid = false;
+  const text = raw.replace(/\[([^\]]*)\]/g, (_, id: string) => {
+    const ref = refs.find(item => item.id === id.toLowerCase().trim());
+    if (!ref) invalid = true;
+    return ref?.label ?? '';
+  });
+  return invalid ? undefined : text;
+}
+
 function supportedAction(raw: string, evidence: string, refs?: VisualEvidence[]) {
   // Validate the instruction before inserting any model-extracted text.
   let template = raw;
@@ -244,6 +263,6 @@ function supportedAction(raw: string, evidence: string, refs?: VisualEvidence[])
   }
   if (/\d|\b(?:add|remove|replace|delete|ctr|guarantee\w*|better|attractive|views|subscribers)\b/i.test(template) ||
       !/\b(enlarge|move|align|simplify|isolate|separate|dim|increase|reduce|brighten|darken|crop|reposition|shift|soften|clarify|emphasize)\b/i.test(template)) return;
-  const action = raw.replace(/\[([ot]\d+)\]/g, (match,id) => refs?.find(ref => ref.id === id)?.label ?? match);
-  return action.length <= limits.description ? action : undefined;
+  const action = refs ? resolveProse(raw,refs) : raw;
+  return action && action.length <= limits.description ? action : undefined;
 }

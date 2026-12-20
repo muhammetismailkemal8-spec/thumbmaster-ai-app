@@ -127,3 +127,50 @@ test('a region with a real slot cannot validate an unknown parent and gets an in
   const entries=evidenceIndex({visibleObjects:Array(17).fill('item')}).entries;
   assert.equal(resolveReferences(['o16'],entries,stats,false).items.length,0);
 });
+
+test('audit: verified boxes survive mixed invalid and duplicate references without a composite claim',()=>{
+  for(const ids of [['o0','o0','o2','o7'],['o0','o7','o0','o2']]){
+    const [r]=readVisualAssessments([{...face,evidenceIds:ids}],extraction,[mark]);
+    assert.deepEqual(r.evidenceIds,['o0','o2']);
+    assert.equal(r.regions.length,1);
+    assert.equal(r.explanation,undefined);
+  }
+});
+
+test('audit: resolve cited prose against this assessment only, including same-label instances',()=>{
+  const [allowed]=readVisualAssessments([{...face,explanation:'[O0] dominates the frame.'}],extraction);
+  assert.equal(allowed.explanation,'person dominates the frame.');
+  const [invalid]=readVisualAssessments([{...face,explanation:'[o1] dominates',intent:'strength'}],extraction,[mark]);
+  assert.equal(invalid.explanation,undefined);
+  assert.equal(invalid.intent,undefined);
+  assert.equal(invalid.regions.length,1);
+});
+
+test('audit: design edit aimed at a same-label instance needs an explicit target',()=>{
+  const row={...face,action:'Dim person.'};
+  assert.equal(readVisualAssessments([row],extraction)[0].action,undefined);
+  assert.equal(readVisualAssessments([{...row,action:'Dim [o0].'}],extraction)[0].action,'Dim person.');
+});
+
+test('audit: two distinct people may need the same edit without merging their checkboxes',()=>{
+  const rows=readVisualAssessments(['attention','clutter'].map((category,i)=>({
+    ...face,category,evidenceIds:['o'+i],action:`Dim [o${i}].`,
+  })),extraction);
+  const findings=getAnalyzeQaFindings({hasImage:true,reviews:rows,structuredExtraction:extraction})!;
+  assert.deepEqual(findings.map(f=>f.evidence[0].evidenceId).sort(),['o0','o1']);
+});
+
+test('audit: untrusted extraction cannot place a legacy high-confidence marker',()=>{
+  const [r]=readVisualAssessments([{category:'attention',status:'evaluated',confidence:'high',evidence:'smart glasses'}],
+    {...extraction,confidenceLevel:' low '},[{category:'attention',evidence:'smart glasses',box_2d:mark.box_2d}]);
+  assert.equal(r.regions.length,0);
+});
+
+test('audit: mixed rejection is independent of whether a duplicate or an unknown ID comes first',()=>{
+  for(const evidenceIds of [['o0','o0','o7'],['o0','o7','o0']]){
+    const [r]=readVisualAssessments([{...face,evidenceIds}],extraction,[mark]);
+    assert.equal(r.partialEvidence,true);
+    assert.deepEqual(r.regions.map(region=>region.evidenceId),['o0']);
+    assert.equal(r.explanation,undefined);
+  }
+});

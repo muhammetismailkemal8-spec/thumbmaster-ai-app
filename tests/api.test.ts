@@ -1000,12 +1000,19 @@ test('QA reports a grounded contradiction without duplicating its scores', async
 });
 
 test('QA does not turn textlessness into a finding', async (t) => {
-  const { body } = await analyzeModelReply(t, JSON.stringify({
-    structuredExtraction: { ocrText: [] },
-    contradictions: [{
-      ...numericContradiction, type: 'language_mismatch', titleValue: 'English', thumbnailValue: 'French',
-    }],
+  const contradictions = [{
+    ...numericContradiction, type: 'language_mismatch', titleValue: 'English', thumbnailValue: 'French',
+  }];
+  const unsupported = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: { ocrText: [] }, contradictions,
   }));
+  assert.equal(unsupported.status, 502);
+  assert.equal(unsupported.body.code, 'insufficient_observations');
+  const { status, body } = await analyzeModelReply(t, JSON.stringify({
+    structuredExtraction: { ocrText: [], visibleObjects: ['fossil'] }, contradictions,
+  }));
+  assert.equal(status, 200);
+  assert.deepEqual(body.data.contradictions, []);
   assert.deepEqual(body.data.revisionPlan.addDirectives, []);
   assert.deepEqual(body.data.qaFindings, []);
 });
@@ -2346,7 +2353,10 @@ test('QA and the revision checklist apply the same quantity and unit comparison'
     ['numeric_conflict', '3 m', '5', false],
   ] as const) {
     const contradiction = { ...numericContradiction, type: category, titleValue: title, thumbnailValue: thumbnail };
-    const { body, status } = await analyzeModelReply(t, JSON.stringify({ contradictions: [contradiction] }));
+    // The comparison itself is not proof that either value was visible.
+    const { body, status } = await analyzeModelReply(t, JSON.stringify({
+      structuredExtraction: { ocrText: [thumbnail] }, contradictions: [contradiction],
+    }), true, title + ' tools');
     assert.equal(status, 200);
     assert.equal(body.data.qaFindings.length, Number(different));
     assert.equal(body.data.contradictions.filter((c: {type: string}) => c.type === category).length, Number(different));
@@ -3454,4 +3464,125 @@ test('device history updates never drop other owners, unknown rows or old record
   storage.setItem=()=>{throw new Error('quota')};
   assert.throws(()=>updateHistory(storage,'first',{add:audit}));
   assert.deepEqual(JSON.parse(map.get(historyKey)!),[guest,other,null]);
+});
+
+test('audit: partial contradictions and unreliable secondary signals cannot override valid ratings',async t=>{
+  for (const confidenceLevel of ['low',' uncertain ']) {
+    const {body}=await analyzeModelReply(t,JSON.stringify({
+      visualImpact:80,readability:80,clarity:80,curiosity:80,titleThumbnailAlignment:80,
+      structuredExtraction:{confidenceLevel,visibleObjects:['table'],ocrText:['20 FOSSILS'],
+        categoryAdherence:{isConsistent:false,selectedCategory:'Travel',detectedContentNiche:'Music'},
+        namedPeople:{verificationStatus:'mismatch',identificationConfidence:'low'},
+        emotionalTone:{isOpposite:true},importantAdjectives:{thumbnailPolarity:'opposite'}},
+      contradictions:[numericContradiction],
+    }));
+    assert.equal(body.data.overallCtrScore,80);
+    assert.deepEqual(body.data.contradictions,[]);
+    assert.deepEqual(body.data.qaFindings,[]);
+  }
+});
+
+test('audit: optional broken entries cannot fabricate an alignment cap or crash the report',async t=>{
+  const {body}=await analyzeModelReply(t,JSON.stringify({
+    titleThumbnailAlignment:91,structuredExtraction:{visibleObjects:['desk'],
+      namedPeople:{verificationStatus:'mismatch',identificationConfidence:'low'},
+      categoryAdherence:{isConsistent:false}, emotionalTone:{isOpposite:true}},
+    contradictions:[{}, {type:'topic_mismatch',severity:'critical',description:'unverified'},
+      {...numericContradiction,confidence:'unknown'}],
+  }));
+  assert.deepEqual(body.data.contradictions,[]);
+  assert.equal(body.data.titleThumbnailAlignment,91);
+  await renderAnalysisReport({...body.data,uploadedImage:'/audit.png'});
+});
+
+test('audit: root zero outranks contradictory nested rating and no synthetic positive label survives',async t=>{
+  const {body}=await analyzeModelReply(t,JSON.stringify({...casinoFixture(),contradictions:[],
+    titleThumbnailAlignment:0,alignmentDetails:{alignmentScore:98,verdict:'PERFECT_MATCH'}}));
+  assert.equal(body.data.titleThumbnailAlignment,0);
+  assert.equal(body.data.alignmentDetails.alignmentScore,0);
+  assert.equal(body.data.overallCtrScore,63);
+  const markup=await renderAnalysisReport({...body.data,uploadedImage:'/audit.png'});
+  assert.doesNotMatch(markup,/High estimated alignment|Direct Contradiction \/ Unrelated|26-50|width:3%/);
+});
+
+test('audit: no independent extraction cannot authenticate a generated quantity claim',async t=>{
+  const {status}=await analyzeModelReply(t,JSON.stringify({contradictions:[numericContradiction]}));
+  assert.equal(status,502);
+  for(const ocrText of [undefined,['20 kg'],['20 [unreadable]'],['20-12-2026'],['€ 20'],['20 %'],['20 mph']]){
+    const {body}=await analyzeModelReply(t,JSON.stringify({titleThumbnailAlignment:92,
+      structuredExtraction:{visibleObjects:['fossil'],ocrText},contradictions:[numericContradiction]}));
+    assert.equal(body.data.titleThumbnailAlignment,92,JSON.stringify(ocrText));
+    assert.equal(body.data.qaFindings.length,0);
+  }
+});
+
+test('audit: SDK asks for one alignment rating and does not prescribe a universal crop or edit',async t=>{
+  const {submit,requests}=analysisTransport(t,()=>candidate(JSON.stringify(casinoFixture())));
+  await submit();
+  const request=requests[0], fields=request.generationConfig.responseSchema.properties;
+  assert.ok(fields.titleThumbnailAlignment);
+  assert.equal(fields.alignmentDetails.properties.alignmentScore,undefined);
+  assert.doesNotMatch(JSON.stringify(request.contents),/40-50%|explicitly flag them in removeDirectives/);
+});
+
+test('audit: discarded action text cannot survive on a different target or count twice',async t=>{
+  const fixture=casinoFixture();
+  const rows=fixture.visualAssessments;
+  Object.assign(rows[0],{intent:'improve',action:'Dim [o0].'});
+  Object.assign(rows[2],{evidenceIds:['o0'],intent:'improve',action:'Dim [o0].'});
+  const {body}=await analyzeModelReply(t,JSON.stringify(fixture));
+  const accepted=body.data.visualAssessments.filter((r:any)=>r.intent==='improve');
+  assert.equal(accepted.length,body.data.qaFindings.filter((f:any)=>f.recommendedAction).length);
+});
+
+test('audit: binding cap and category prose agree regardless of weaker conflict order',async t=>{
+  const topic = {...numericContradiction,type:'topic_mismatch',titleValue:'fossils',thumbnailValue:'city'};
+  for(const contradictions of [[numericContradiction,topic],[topic,numericContradiction]]){
+    const {body}=await analyzeModelReply(t,JSON.stringify({
+      structuredExtraction:{ocrText:['20 FOSSILS'],visibleObjects:['city']},contradictions,
+      visualImpact:99,clarity:99,readability:99,curiosity:99,titleThumbnailAlignment:98,
+      visualAssessments:[{category:'titleMatch',status:'evaluated',confidence:'high',
+        intent:'strength',explanation:'Perfect match',evidenceIds:['o0']}],
+    }));
+    assert.equal(body.data.overallCtrScore,35);
+    assert.match(body.data.capReason,/unrelated topic/);
+    const review=body.data.visualAssessments[0];
+    assert.notEqual(review.intent,'strength');
+    assert.equal(review.explanation,body.data.alignmentDetails.alignmentExplanation);
+    assert.doesNotMatch(review.explanation,/Perfect match/);
+  }
+});
+
+test('audit: model cannot inject owner, history, client or unrecognized root fields',async t=>{
+  const {body}=await analyzeModelReply(t,JSON.stringify({
+    structuredExtraction:{visibleObjects:['desk']},ownerUserId:'other',uploadedImage:'not-a-file',
+    clientOnlyState:{unknown:'marker'},reportVersion:999,
+  }));
+  assert.equal(body.data.reportVersion,2);
+  for(const field of ['ownerUserId','uploadedImage','clientOnlyState']) assert.ok(!Object.hasOwn(body.data,field));
+});
+
+test('audit: title keywords alone cannot impose a category cap without a matching extracted topic',async()=>{
+  const {validateAndEnforceScoreConsistency}=await import('../api/_lib.js');
+  for(const [category,videoTitle,mainTopic] of [
+    ['Finance & Business','How I survived a career change','Finding new clients'],
+    ['Fitness & Sports','Python for runners','Marathon training'],
+  ]){
+    const result=validateAndEnforceScoreConsistency({category,videoTitle,structuredExtraction:{mainTopic},
+      visualImpact:80,clarity:80,curiosity:80,readability:80,titleThumbnailAlignment:80});
+    assert.equal(result.overallScore,80);
+    assert.deepEqual(result.contradictions,[]);
+  }
+});
+
+test('audit: weak alignment does not erase a grounded explanation or endorse an incomplete claim',async t=>{
+  const model={structuredExtraction:{visibleObjects:['fossil'],ocrText:['20 FOSSILS']},
+    titleThumbnailAlignment:30,visualAssessments:[{category:'titleMatch',status:'evaluated',
+      confidence:'high',explanation:'Only the fossil is recognizable.',evidenceIds:['o0']}]};
+  const weak=await analyzeModelReply(t,JSON.stringify(model));
+  assert.equal(weak.body.data.visualAssessments[0].explanation,model.visualAssessments[0].explanation);
+  model.visualAssessments[0].evidenceIds.push('o5');
+  const mixed=await analyzeModelReply(t,JSON.stringify({...model,contradictions:[numericContradiction]}));
+  assert.equal(mixed.body.data.visualAssessments[0].partialEvidence,true);
+  assert.equal(mixed.body.data.visualAssessments[0].explanation,undefined);
 });

@@ -71,15 +71,16 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
   const assessment = reviews.find(item => item.category === selectedCategory);
   const titleRegions = (data.qaFindings ?? []).filter(f => f.evidence.some(e => e.source === 'title')).flatMap(f => getQaFindingRegions(f)
     .map(region => ({ ...region, evidence: f.description })));
-  const all = reviews.flatMap(item => item.regions.filter(isEstimatedQaRegion));
+  const all = reviews.flatMap(item => item.regions?.filter(isEstimatedQaRegion) ?? []);
   const mobile = selectedCategory === 'mobileView';
   const ocr = data.structuredExtraction?.ocrText;
   const noText = !ocr?.length && (data.structuredExtraction?.thumbnailTextAmount === 'none' ||
     reviews.some(r => r.category === 'readability' && r.status === 'no_text'));
+  const categoryRegions = assessment?.regions?.filter(isEstimatedQaRegion) ?? [];
   const regions = (mobile ? [...all, ...titleRegions] :
     selectedCategory === 'contradictions' ? titleRegions :
-    selectedCategory === 'titleMatch' && titleRegions.length ? titleRegions :
-    selectedCategory === 'readability' && noText ? [] : assessment?.regions.filter(isEstimatedQaRegion) ?? []).filter((region, i, list) =>
+    selectedCategory === 'titleMatch' ? [...titleRegions, ...categoryRegions] :
+    selectedCategory === 'readability' && noText ? [] : categoryRegions).filter((region, i, list) =>
       list.findIndex(r => r.x === region.x && r.y === region.y && r.width === region.width && r.height === region.height) === i);
   const category = (key: CategoryKey, icon: CategoryConfig['icon'], score?: number): CategoryConfig => {
     const review = reviews.find(item => item.category === key);
@@ -99,6 +100,8 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
     ...(data.contradictions?.length ? [category('contradictions', AlertOctagon)] : []),
     category('mobileView', Smartphone),
   ];
+  const revision = assessment?.action && data.qaFindings?.find(f => f.category === assessment.category &&
+    f.recommendedAction === assessment.action && f.evidence[0]?.evidenceId === assessment.evidenceIds?.[0]);
   const active = categories.find(item => item.key === selectedCategory);
   const status = selectedCategory === 'readability' && noText ? 'no_text' :
     assessment?.status ?? (active?.score === undefined ? 'unavailable' : 'evaluated');
@@ -313,6 +316,9 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
               {selectedCategory === 'clutter' && <p>{t.clutterMeaning}</p>}
               {status !== 'no_text' && <p>{assessment?.explanation || (!assessment && feedback[selectedCategory])}</p>}
               {assessment?.evidence && <p>{t.qaEvidence} · {labels?.length ? labels.join(' · ') : assessment.evidence}</p>}
+              {revision && <a className="block text-sky-300 underline" href={`#qa-finding-${encodeURIComponent(revision.id)}`}>
+                {t.recommendedFix} · {t.qaRevisionViewFinding}
+              </a>}
               {selectedCategory === 'readability' && Array.isArray(ocr) && !!ocr.length && <p>{t.qaEvidenceSources.thumbnail} · {ocr.join(' · ')}</p>}
               {selectedCategory === 'visualFocus' && data.perceptionAnalysis?.visualScanpath?.map((step,i) => <p key={i}>{step}</p>)}
               {regions.length ? <ol className="list-decimal pl-5 text-amber-200">

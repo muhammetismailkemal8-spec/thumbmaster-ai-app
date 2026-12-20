@@ -50,7 +50,28 @@ export function hasAnalysisObservation(data: Record<string, any>): boolean {
   const evidence = [extraction?.ocrText, extraction?.visibleObjects,
     extraction?.numbersAndQuantities?.thumbnailNumbers, extraction?.brands?.thumbnailBrands,
     extraction?.productModels?.thumbnailModels];
-  return evidence.some(values => Array.isArray(values) && values.some(text)) ||
-    (Array.isArray(data.contradictions) && data.contradictions.some(item =>
-      item && text(item.description) && text(item.thumbnailValue) && text(item.titleValue)));
+  return evidence.some(values => Array.isArray(values) && values.some(text));
+}
+
+// A comparison cannot serve as its own visual source. Screen it once for both consumers.
+export function screenComparisons(data: Record<string, any>) {
+  const extraction = data.structuredExtraction;
+  const trusted = reliableExtraction(extraction?.confidenceLevel);
+  if (!Array.isArray(data.contradictions)) return;
+  data.contradictions = data.contradictions.filter((c: any) =>
+    trusted && ['medium', 'high'].includes(c.confidence) &&
+    ['minor','major','critical'].includes(c.severity) && comparisonTypes.has(c.type) &&
+    [c.titleValue,c.thumbnailValue,c.description].every(v => typeof v === 'string' && v.trim()) &&
+    c.titleValue.trim().toLowerCase() !== c.thumbnailValue.trim().toLowerCase() &&
+    (c.type !== 'person_mismatch' || extraction?.namedPeople?.identificationConfidence === 'high') &&
+    (c.type !== 'language_mismatch' || extraction?.ocrText?.some((s: string) => s.trim())));
+}
+
+const comparisonTypes = new Set(['category_mismatch','audience_mismatch','topic_mismatch',
+  'numeric_conflict','brand_conflict','model_conflict','person_mismatch','emotional_conflict',
+  'adjective_polarity_conflict','language_mismatch']);
+
+// Legacy responses can omit confidence. Unknown explicit values cannot upgrade trust.
+export function reliableExtraction(level?: string) {
+  return level === undefined || ['medium','high'].includes(level.trim().toLowerCase());
 }

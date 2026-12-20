@@ -72,7 +72,8 @@ export function resolveReferences(ids: unknown, index: Map<string,VisualEvidence
     if (reason || !item) {
       if (allowed) stats.regionReferences.unresolved++;
       else stats.unresolvedReferences++;
-      error ??= reason;
+      // A duplicate must not hide a separate missing or invalid source.
+      if (!error || error === 'DUPLICATE_EVIDENCE_ID') error = reason;
     } else {
       items.push(item);
       if (allowed) stats.regionReferences.matched++;

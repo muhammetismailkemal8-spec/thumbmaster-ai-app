@@ -5,7 +5,7 @@ import { categoryDiagnostics, visualCategory, readVisualAssessments, regionRejec
 import { compatibleQuantityContext, mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
 import { matchesImageContainer } from './_image-structure.js';
-import { hasAnalysisObservation, modelResponseFitsBudget, validModelObject } from './_model-response.js';
+import { screenComparisons, reliableExtraction, hasAnalysisObservation, modelResponseFitsBudget, validModelObject } from './_model-response.js';
 import { isIP } from 'node:net';
 import { normalizeViewerInstinct } from '../src/utils/viewer-instinct.js';
 import { VISUAL_KEYS, type VisualAssessment, VISUAL_LIMITS, VIEWER_INSTINCT_KINDS } from '../src/types.js';
@@ -514,6 +514,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   titleThumbnailAlignment: number;
   overallScore: number;
   rawWeightedScore: number;
+  hasDirectContradiction: boolean;
   scoringRuleCount: number;
   scoringRules: string[];
   isCapped: boolean;
@@ -532,7 +533,9 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   let titleThumbnailAlignment = normalizeCategoryScore(input.titleThumbnailAlignment, 75);
 
   const extraction: any = input.structuredExtraction ? { ...input.structuredExtraction } : {};
-  const reliable = extraction.confidenceLevel?.trim().toLowerCase() !== 'low';
+  const reliable = reliableExtraction(extraction.confidenceLevel);
+  const pair = (a?: string, b?: string) => a?.trim() && b?.trim() &&
+    a.trim().toLowerCase() !== b.trim().toLowerCase();
   const contradictions: any[] = (Array.isArray(input.contradictions) ? input.contradictions : []).filter(item =>
     reliable && item.confidence?.trim().toLowerCase() !== 'low' &&
     (!['numeric_conflict', 'brand_conflict', 'model_conflict'].includes(item.type) ||
@@ -541,7 +544,8 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   const alignmentDetails: any = input.alignmentDetails ? { ...input.alignmentDetails } : {};
 
   // Check category adherence from structured extraction
-  if (extraction.categoryAdherence && extraction.categoryAdherence.isConsistent === false) {
+  if (reliable && extraction.categoryAdherence?.isConsistent === false &&
+      pair(extraction.categoryAdherence.selectedCategory, extraction.categoryAdherence.detectedContentNiche)) {
     const selectedCat = extraction.categoryAdherence.selectedCategory || input.category || 'Selected Category';
     const detectedNiche = extraction.categoryAdherence.detectedContentNiche || 'Different Category';
     const critique = extraction.categoryAdherence.nicheSpecificCritique || `Visual design does not align with ${selectedCat} standards.`;
@@ -552,7 +556,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         description: `Video Category Conflict: Tagged as "${selectedCat}", but visual language and topic reflect "${detectedNiche}". ${critique}`,
         titleValue: selectedCat,
         thumbnailValue: detectedNiche,
-        confidence: 'high',
+        confidence: 'medium',
       });
     }
   }
@@ -564,13 +568,13 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   const mainTopic = (extraction.mainTopic || '').toLowerCase();
   const combinedText = `${titleStr} ${summaryStr} ${mainTopic}`;
 
-  if (categoryStr.includes('finance') || categoryStr.includes('business') || categoryStr.includes('finans')) {
+  if (reliable && !extraction.categoryAdherence && (categoryStr.includes('finance') || categoryStr.includes('business') || categoryStr.includes('finans'))) {
     const survivalOrGamingKeywords = [
-      'survived', 'survive', 'extreme places', 'hayatta kalma', 'minecraft', 'fortnite', 'roblox',
+      'survived', 'survive', 'survival', 'extreme places', 'hayatta kalma', 'minecraft', 'fortnite', 'roblox',
       'eating only', 'scorpions', 'snakes', 'scorpion', 'snake', 'akrep', 'yılan', 'kaçtım',
       'terk edilmiş', 'kutup', 'çöl', 'orman', 'last to leave', '24 hours in', 'extreme challenge'
     ];
-    const isExtremeSurvivalOrGaming = survivalOrGamingKeywords.some(k => combinedText.includes(k));
+    const isExtremeSurvivalOrGaming = [titleStr, mainTopic].every(text => survivalOrGamingKeywords.some(k => text.includes(k)));
     const hasFinanceContext = [
       'money', 'dollar', 'crypto', 'stock', 'invest', 'business', 'wealth', 'rich', 'poor',
       'para', 'borsa', 'yatırım', 'şirket', 'gelir', 'kazanç', 'milyoner', 'bütçe', 'economy', 'finance', 'real estate'
@@ -581,18 +585,18 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         contradictions.push({
           type: 'category_mismatch',
           severity: 'critical',
-          description: `Video Category Mismatch: Tagged as "${input.category || 'Finance & Business'}", but the video title and thumbnail depict an extreme survival / challenge premise ("${extraction.mainTopic || input.videoTitle}"). Finance & Business audiences demand authority, credibility, and verified assets, which are completely clashing with this visual.`,
+          description: `Video Category Mismatch: Tagged as "${input.category || 'Finance & Business'}", but the video title and thumbnail depict an extreme survival / challenge premise ("${extraction.mainTopic || input.videoTitle}"). Check whether the selected category fits this premise.`,
           titleValue: input.category || 'Finance & Business',
           thumbnailValue: 'Extreme Survival Challenge',
-          confidence: 'high',
+          confidence: 'medium',
         });
       }
     }
   }
 
-  if (categoryStr.includes('fitness') || categoryStr.includes('sports') || categoryStr.includes('spor')) {
+  if (reliable && !extraction.categoryAdherence && (categoryStr.includes('fitness') || categoryStr.includes('sports') || categoryStr.includes('spor'))) {
     const nonSportsKeywords = ['python', 'coding', 'javascript', 'bitcoin', 'crypto', 'how to code', 'financial analysis', 'stock market'];
-    const isNonSports = nonSportsKeywords.some(k => combinedText.includes(k));
+    const isNonSports = [titleStr, mainTopic].every(text => nonSportsKeywords.some(k => text.includes(k)));
     if (isNonSports) {
       if (!contradictions.some(c => c.type === 'category_mismatch')) {
         contradictions.push({
@@ -601,7 +605,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
           description: `Video Category Mismatch: Tagged as "${input.category || 'Fitness & Sports'}", but the content focuses on software / finance without any athletic or fitness element.`,
           titleValue: input.category || 'Fitness & Sports',
           thumbnailValue: 'Software / Non-Sports Topic',
-          confidence: 'high',
+          confidence: 'medium',
         });
       }
     }
@@ -622,7 +626,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         description: `Direct numeric conflict detected: Title specifies "${titleVal}" while thumbnail displays "${thumbVal}".`,
         titleValue: titleVal,
         thumbnailValue: thumbVal,
-        confidence: 'high',
+        confidence: 'medium',
       });
     }
   }
@@ -637,7 +641,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         description: `Brand contradiction: Title promises "${titleVal}" but thumbnail depicts "${thumbVal}".`,
         titleValue: titleVal,
         thumbnailValue: thumbVal,
-        confidence: 'high',
+        confidence: 'medium',
       });
     }
   }
@@ -652,12 +656,13 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         description: `Model contradiction: Title specifies "${titleVal}" but thumbnail depicts "${thumbVal}".`,
         titleValue: titleVal,
         thumbnailValue: thumbVal,
-        confidence: 'high',
+        confidence: 'medium',
       });
     }
   }
 
-  if (extraction.emotionalTone?.isOpposite) {
+  if (reliable && extraction.emotionalTone?.isOpposite &&
+      pair(extraction.emotionalTone.titleTone, extraction.emotionalTone.thumbnailTone)) {
     const titleVal = extraction.emotionalTone.titleTone || 'Title emotion';
     const thumbVal = extraction.emotionalTone.thumbnailTone || 'Thumbnail emotion';
     if (!contradictions.some((c) => c.type === 'emotional_conflict')) {
@@ -667,12 +672,12 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         description: `Polar emotional conflict: Title sets "${titleVal}" tone but thumbnail depicts polar opposite "${thumbVal}".`,
         titleValue: titleVal,
         thumbnailValue: thumbVal,
-        confidence: 'high',
+        confidence: 'medium',
       });
     }
   }
 
-  if (extraction.importantAdjectives?.thumbnailPolarity === 'opposite') {
+  if (reliable && extraction.importantAdjectives?.thumbnailPolarity === 'opposite' && extraction.importantAdjectives.titleAdjectives?.some((v:string) => v.trim())) {
     const titleVal = Array.isArray(extraction.importantAdjectives.titleAdjectives)
       ? extraction.importantAdjectives.titleAdjectives.join(', ')
       : 'Title premise';
@@ -683,12 +688,14 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         description: `Semantic polarity mismatch: Thumbnail visual properties conflict with title premise "${titleVal}".`,
         titleValue: titleVal,
         thumbnailValue: 'Opposite semantic property',
-        confidence: 'high',
+        confidence: 'medium',
       });
     }
   }
 
-  if (extraction.namedPeople?.verificationStatus === 'mismatch') {
+  if (reliable && extraction.namedPeople?.verificationStatus === 'mismatch' &&
+      extraction.namedPeople.identificationConfidence === 'high' &&
+      pair(extraction.namedPeople.titlePeople?.join(', '),extraction.namedPeople.thumbnailPeople?.join(', '))) {
     const titleVal = Array.isArray(extraction.namedPeople.titlePeople) ? extraction.namedPeople.titlePeople.join(', ') : 'Promised person';
     const thumbVal = Array.isArray(extraction.namedPeople.thumbnailPeople) ? extraction.namedPeople.thumbnailPeople.join(', ') : 'Visible person';
     if (!contradictions.some((c) => c.type === 'person_mismatch')) {
@@ -698,12 +705,13 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         description: `Confirmed person mismatch: The person visible or labeled ("${thumbVal}") is inconsistent with the person promised in the title ("${titleVal}").`,
         titleValue: titleVal,
         thumbnailValue: thumbVal,
-        confidence: 'high',
+        confidence: 'medium',
       });
     }
   }
 
-  if (reliable && extraction.ocrText?.some((text: string) => text.trim()) && extraction.detectedLanguage?.hasMismatch) {
+  if (reliable && extraction.ocrText?.some((text: string) => text.trim()) && extraction.detectedLanguage?.hasMismatch &&
+      pair(extraction.detectedLanguage.titleLanguage, extraction.detectedLanguage.thumbnailTextLanguage)) {
     if (!contradictions.some((c) => c.type === 'language_mismatch')) {
       contradictions.push({
         type: 'language_mismatch',
@@ -711,7 +719,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
         description: `Language mismatch: Thumbnail text language (${extraction.detectedLanguage.thumbnailTextLanguage || 'foreign'}) creates an unnecessary barrier for target audience (${extraction.detectedLanguage.targetAudienceLanguage || 'primary language'}).`,
         titleValue: extraction.detectedLanguage.titleLanguage || 'Audience Language',
         thumbnailValue: extraction.detectedLanguage.thumbnailTextLanguage || 'Foreign Text',
-        confidence: 'high',
+        confidence: 'medium',
       });
     }
   }
@@ -731,48 +739,31 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   let capReason: string | null = null;
   let hasDirectContradiction = false;
 
+  function constrain(alignment: number, overall: number, reason: string) {
+    if (overall < overallCap || (overall === overallCap && alignment < alignmentCap)) capReason = reason;
+    alignmentCap = Math.min(alignmentCap, alignment);
+    overallCap = Math.min(overallCap, overall);
+    hasDirectContradiction = true;
+  }
+
   const scoringRules = new Set<string>();
   for (const c of contradictions) {
     if (c.type === 'topic_mismatch') {
-      alignmentCap = Math.min(alignmentCap, 15);
-      overallCap = Math.min(overallCap, 35);
-      capReason = capReason || 'Completely unrelated topic: Thumbnail imagery has no plausible connection to the title premise.';
-      hasDirectContradiction = true;
+      constrain(15, 35, 'Completely unrelated topic: Thumbnail imagery has no plausible connection to the title premise.');
     } else if (c.type === 'brand_conflict') {
-      alignmentCap = Math.min(alignmentCap, 15);
-      overallCap = Math.min(overallCap, 40);
-      capReason = capReason || `Direct brand contradiction: Title promises "${c.titleValue}" but thumbnail shows "${c.thumbnailValue}".`;
-      hasDirectContradiction = true;
+      constrain(15, 40, `Direct brand contradiction: Title promises "${c.titleValue}" but thumbnail shows "${c.thumbnailValue}".`);
     } else if (c.type === 'model_conflict') {
-      alignmentCap = Math.min(alignmentCap, 15);
-      overallCap = Math.min(overallCap, 40);
-      capReason = capReason || `Direct model contradiction: Title specifies "${c.titleValue}" but thumbnail shows "${c.thumbnailValue}".`;
-      hasDirectContradiction = true;
+      constrain(15, 40, `Direct model contradiction: Title specifies "${c.titleValue}" but thumbnail shows "${c.thumbnailValue}".`);
     } else if (c.type === 'person_mismatch') {
-      alignmentCap = Math.min(alignmentCap, 15);
-      overallCap = Math.min(overallCap, 40);
-      capReason = capReason || `Confirmed person mismatch: Visible person or label is inconsistent with "${c.titleValue}".`;
-      hasDirectContradiction = true;
+      constrain(15, 40, `Confirmed person mismatch: Visible person or label is inconsistent with "${c.titleValue}".`);
     } else if (c.type === 'numeric_conflict') {
-      alignmentCap = Math.min(alignmentCap, 20);
-      overallCap = Math.min(overallCap, 40);
-      capReason = capReason || `Direct numeric contradiction: Title states "${c.titleValue}" while thumbnail explicitly displays "${c.thumbnailValue}".`;
-      hasDirectContradiction = true;
+      constrain(20, 40, `Direct numeric contradiction: Title states "${c.titleValue}" while thumbnail explicitly displays "${c.thumbnailValue}".`);
     } else if (c.type === 'emotional_conflict') {
-      alignmentCap = Math.min(alignmentCap, 20);
-      overallCap = Math.min(overallCap, 40);
-      capReason = capReason || `Strong emotional contradiction: Title tone ("${c.titleValue}") directly opposes thumbnail expression ("${c.thumbnailValue}").`;
-      hasDirectContradiction = true;
+      constrain(20, 40, `Strong emotional contradiction: Title tone ("${c.titleValue}") directly opposes thumbnail expression ("${c.thumbnailValue}").`);
     } else if (c.type === 'adjective_polarity_conflict') {
-      alignmentCap = Math.min(alignmentCap, 20);
-      overallCap = Math.min(overallCap, 40);
-      capReason = capReason || `Semantic polarity conflict: Visual properties contradict key premise "${c.titleValue}".`;
-      hasDirectContradiction = true;
+      constrain(20, 40, `Semantic polarity conflict: Visual properties contradict key premise "${c.titleValue}".`);
     } else if (c.type === 'category_mismatch') {
-      alignmentCap = Math.min(alignmentCap, 20);
-      overallCap = Math.min(overallCap, 42);
-      capReason = capReason || `Video Category Mismatch: Tagged as "${c.titleValue}" but content and visuals reflect "${c.thumbnailValue}". Visual expectations for "${c.titleValue}" are not met.`;
-      hasDirectContradiction = true;
+      constrain(20, 42, `Video Category Mismatch: Tagged as "${c.titleValue}" but content and visuals reflect "${c.thumbnailValue}". Visual expectations for "${c.titleValue}" are not met.`);
     } else if (c.type === 'audience_mismatch') {
       curiosity = Math.min(curiosity, 45);
       titleThumbnailAlignment = Math.min(titleThumbnailAlignment, 45);
@@ -825,17 +816,9 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
       : 'DIRECT_CONTRADICTION';
     alignmentDetails.alignmentScore = titleThumbnailAlignment;
 
-    // Check explanation to ensure no contradictory praise
-    const currentExp = String(alignmentDetails.alignmentExplanation || '');
-    if (
-      !currentExp ||
-      currentExp.toLowerCase().includes('strong') ||
-      currentExp.toLowerCase().includes('perfect') ||
-      currentExp.toLowerCase().includes('complementary') ||
-      currentExp.toLowerCase().includes('synergy')
-    ) {
-      alignmentDetails.alignmentExplanation = `Direct contradiction detected: ${capReason} (Alignment score capped at ${titleThumbnailAlignment}/100, overall capped at ${overallScore}/100).`;
-    }
+    // Report the binding rule, never an intermediate total computed from missing inputs.
+    alignmentDetails.alignmentExplanation = `Direct contradiction detected: ${capReason}`;
+    delete alignmentDetails.alignmentRecommendation;
   } else {
     // Harmonize verdict with calculated alignment score
     const normalized = normalizeAlignmentVerdict(alignmentDetails.verdict, titleThumbnailAlignment);
@@ -843,6 +826,10 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
     const label = normalized.score === titleThumbnailAlignment ? normalized :
       normalizeAlignmentVerdict(titleThumbnailAlignment >= 90 ? 'PERFECT' :
         titleThumbnailAlignment >= 75 ? 'STRONG' : titleThumbnailAlignment <= 50 ? 'WEAK' : '', titleThumbnailAlignment);
+    if (normalized.score !== titleThumbnailAlignment && alignmentDetails.verdict) {
+      delete alignmentDetails.alignmentExplanation;
+      delete alignmentDetails.alignmentRecommendation;
+    }
     alignmentDetails.verdict = label.verdict;
     alignmentDetails.relationshipType = label.relationshipType;
     alignmentDetails.alignmentScore = titleThumbnailAlignment;
@@ -868,6 +855,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
     titleThumbnailAlignment,
     overallScore,
     rawWeightedScore,
+    hasDirectContradiction,
     scoringRuleCount: scoringRules.size,
     scoringRules: [...scoringRules],
     isCapped,
@@ -1308,7 +1296,7 @@ Then cross-reference the title promise, category, and audience with thumbnail ev
 - emotional_conflict: Polar emotional contradiction (e.g. title "Worst Day of My Life" paired with laughing/celebrating).
 - adjective_polarity_conflict: Semantic polarity opposite (e.g. title "Cheapest Hotel" paired with obviously luxurious villa).
 - language_mismatch: Strong language mismatch for target audience (e.g. Japanese text in thumbnail for Turkish audience without context).
-- unsupported_claim, duplicate_information, insufficient_evidence.
+- Omit unsubstantiated comparisons. Return an empty list if the two values cannot be established.
 
 For numeric_conflict, brand_conflict, and model_conflict only, optionally include thumbnailRegion on the same contradiction as its titleValue and thumbnailValue. Include it only when the conflicting text, logo, or identifiable product is directly visible and you can confidently localize that specific evidence. Copy the exact thumbnailValue into thumbnailRegion.visibleValue. For numbers, also include the visible text containing that number in structuredExtraction.ocrText. Use x and y for the top-left and width and height for the size, normalized to the entire uploaded image (0 to 1, with x + width and y + height at most 1). Draw the smallest reasonable approximate box around that evidence. Omit thumbnailRegion when no image is supplied, the location is uncertain, the value is inferred rather than visible, or the conflict is semantic or concerns the image as a whole. Never invent coordinates.
 
@@ -1369,7 +1357,7 @@ Score strictly using these 5 heuristic categories:
 
 7. REDUCE REPETITION & CONSOLIDATE FINDINGS:
 - State observations once; do not repeat the same finding across multiple sections.
-- Return a MAXIMUM OF THREE (1 to 3) prioritized improvements in 'prioritizedImprovements'. Do not invent problems to fill a template.
+- Return zero to three prioritized improvements in 'prioritizedImprovements'. Do not invent problems to fill a template.
 - Each improvement must state: Observation, Suggested Action, Reason, and Tradeoff/Uncertainty.
 - Keep the main summary concise (1-2 clear paragraphs).
 
@@ -1407,19 +1395,12 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
           data: parsedImage.data,
         },
       });
-      userPrompt = `\n\nDeeply inspect the uploaded YouTube thumbnail image at pixel and composition level:
-1. Exact Text (OCR) Inspection:
-   - Identify if any text overlay exists. A text-free thumbnail is valid. Do not invent text or require a hook.
-   - If text DOES exist, check readability on mobile (150px) and whether it needlessly repeats the title word-for-word. If bloated or repetitive, suggest trimming/removing in removeDirectives.
-2. YouTube Timestamp Dead Zone (Bottom-Right Corner):
-   - Check the bottom-right corner (where YouTube displays the duration badge like "14:28"). If faces, text, or crucial storytelling details are located in this area, explicitly flag them in removeDirectives to clear or move away.
-3. Focal Subject, Faces & Hierarchy:
-   - Assess main subject scale (recommend scaling up to 40-50% in adjustDirectives if too small).
-   - Evaluate emotional intensity in facial expressions and gaze direction.
-4. Comprehensive Revision Directives ('revisionPlan'):
-   - Provide concrete, layer-by-layer instructions: exactly what to ADD (addDirectives: text hooks, rim lights, arrows, badges), what to REMOVE (removeDirectives: background clutter, dead-zone elements, redundant text), and what to ADJUST (adjustDirectives: subject scale, expression intensity, color contrast) for editing in graphic tools like Photoshop or Canva.
-5. Score the 5 categories (visual impact 20%, readability 15%, curiosity 20%, clarity 15%, title alignment 30%).
-6. Provide up to 3 prioritized improvements and A/B test hypothesis.`;
+      userPrompt = `\n\nInspect the entire supplied image before comparing the title and description.
+Transcribe only legible text. Separate title claims from incidental numbers, dates, UI elements and time labels.
+At feed size, assess visual hierarchy and legibility. A simulated duration badge is only a possible obstruction.
+Ground each useful design edit in its visual assessment. Leave legacy directive lists empty rather than duplicating that edit.
+No fixed scale, crop or number of changes is required. Keep an effective design intact.
+Report the five core ratings and explain uncertainty. Never guess a missing score.`;
     } else {
       userPrompt = `\n\nNo thumbnail image was uploaded. Based on the video title and topic, provide design guidelines, a comprehensive revision plan ('revisionPlan' with addDirectives, removeDirectives, adjustDirectives), an A/B test hypothesis, and category-specific best practices.`;
     }
@@ -1566,7 +1547,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
                 properties: {
                   type: {
                     type: Type.STRING,
-                    description: 'One of: category_mismatch, audience_mismatch, topic_mismatch, numeric_conflict, brand_conflict, model_conflict, person_mismatch, emotional_conflict, adjective_polarity_conflict, language_mismatch, unsupported_claim, duplicate_information, insufficient_evidence',
+                    description: 'One of: category_mismatch, audience_mismatch, topic_mismatch, numeric_conflict, brand_conflict, model_conflict, person_mismatch, emotional_conflict, adjective_polarity_conflict, language_mismatch',
                   },
                   severity: { type: Type.STRING, description: 'critical, major, or minor' },
                   description: { type: Type.STRING, description: 'Clear explanation of the conflict' },
@@ -1586,7 +1567,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
                   },
                   confidence: { type: Type.STRING, description: 'high, medium, or low' },
                 },
-                required: ['type', 'severity', 'description'],
+                required: ['type', 'severity', 'description', 'confidence', 'titleValue', 'thumbnailValue'],
               },
             },
             alignmentDetails: {
@@ -1645,7 +1626,7 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
             readability: { type: Type.NUMBER, description: 'Readability score (0-100). If no text overlay, evaluate small-size subject clarity without a default.' },
             curiosity: { type: Type.NUMBER, description: 'Curiosity gap and intrigue score (0-100)' },
             clarity: { type: Type.NUMBER, description: 'Clarity and composition simplicity score (0-100)' },
-            titleThumbnailAlignment: { type: Type.NUMBER, description: 'Title-thumbnail complementary alignment score (0-100)' },
+            titleThumbnailAlignment: { type: Type.NUMBER, description: 'Visible support for the specific title promise (0–100). Absence of conflict alone is not support.' },
             summary: { type: Type.STRING, description: 'Concise 1-2 paragraph executive assessment in English' },
             strengths: {
               type: Type.ARRAY,
@@ -1914,10 +1895,15 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     const perception = schema.properties.perceptionAnalysis;
     const fieldsForVisualPanel = ['immediateGlanceImpression', 'cognitiveLoadVerdict',
       'figureGroundSalience', 'estimatedVisualFlow'];
+    // Request a single rating. Retain the nested alias in the legacy response validator.
+    const alignment = schema.properties.alignmentDetails;
+    const { alignmentScore: _legacyRating, ...alignmentFields } = alignment.properties;
     const requestSchema = {
       ...schema,
       properties: {
         ...schema.properties,
+        alignmentDetails: {...alignment, properties: alignmentFields,
+          required: alignment.required.filter((field: string) => field !== 'alignmentScore')},
         perceptionAnalysis: {
           type: Type.OBJECT,
           properties: Object.fromEntries(fieldsForVisualPanel.map(key => [key, perception.properties[key]])),
@@ -1931,13 +1917,17 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
 
     const parsed = parseAnalyzeModelResponse(resultText, analysisOptions.responseSchema, requestId);
     if (parsed.ok === false) return res.status(502).json(parsed.body);
+    // Only admit analysis fields. The model does not control application state or history.
+    const aliasesFromLegacy = new Set(['visualHierarchyScore', 'readabilityScore', 'emotionScore',
+      'focalPointScore', 'titleSynergyScore']);
     const parsedData = parsed.data;
+    for (const field of Object.keys(parsedData)) {
+      if (!Object.hasOwn(schema.properties, field) && !aliasesFromLegacy.has(field)) delete parsedData[field];
+    }
     const regionRejections = regionRejectionCounts();
     const categoryChecks = categoryDiagnostics();
     const evidenceChecks = evidenceDiagnostics();
     const index = evidenceIndex(parsedImage ? parsedData.structuredExtraction : undefined);
-    delete parsedData.visualEvidence;
-    delete parsedData.qaFindingsUnavailable;
     parsedData.reportVersion = 2;
     const visualRows = Array.isArray(parsedData.visualAssessments) ? parsedData.visualAssessments : [];
     const receivedRegions = Array.isArray(parsedData.visualRegions) ? parsedData.visualRegions.length :
@@ -1958,8 +1948,8 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     const rawCuriosity = parsedData.curiosity ?? parsedData.emotionScore;
     const rawClarity = parsedData.clarity ?? parsedData.focalPointScore;
     const rawAlignment =
-      parsedData.alignmentDetails?.alignmentScore ??
       parsedData.titleThumbnailAlignment ??
+      parsedData.alignmentDetails?.alignmentScore ??
       parsedData.titleSynergyScore;
 
     // The structured schema specifies 0–100. A small score is not evidence of a different scale.
@@ -1986,14 +1976,16 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
     const initialClarity = normalizeCategoryScore(rawClarity, 0);
     const initialAlignment = normalizeCategoryScore(rawAlignment, 0);
 
-    // For current responses with explicit OCR, require independent textual support
+    // Require both the supplied title and extracted OCR to support a quantity
     // before either the scoring engine or the QA adapter can act on a number.
     const extraction = parsedData.structuredExtraction;
-    if (Array.isArray(extraction?.ocrText)) {
+    screenComparisons(parsedData);
+    if (extraction) {
+      const lines: string[] = extraction.ocrText ?? [];
       const supported = (title: unknown, thumbnail: unknown) =>
         typeof title === 'string' && typeof thumbnail === 'string' &&
-        mentionsQuantity(videoTitle, title) && compatibleQuantityContext(videoTitle, extraction.ocrText, title, thumbnail) &&
-        extraction.ocrText.some((line: string) => mentionsQuantity(line, thumbnail));
+        mentionsQuantity(videoTitle, title) && compatibleQuantityContext(videoTitle, lines, title, thumbnail) &&
+        lines.some(line => mentionsQuantity(line, thumbnail));
       const numbers = extraction.numbersAndQuantities;
       if (numbers?.hasConflict && !supported(numbers.titleNumbers?.join(', '), numbers.thumbnailNumbers?.join(', '))) {
         numbers.hasConflict = false;
@@ -2258,6 +2250,14 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
       regionRejections.REGION_LIMIT_EXCEEDED += before - review.regions.length;
     }
     const reviews: VisualAssessment[] = parsedData.visualAssessments;
+    // A supported contradiction outranks an incompatible positive alignment claim.
+    if (consistencyResult.hasDirectContradiction) {
+      const match = reviews.find(r => r.category === 'titleMatch');
+      if (match?.status === 'evaluated' && !match.partialEvidence) {
+        if (match.intent === 'strength') delete match.intent;
+        match.explanation = consistencyResult.alignmentDetails.alignmentExplanation;
+      }
+    }
     const missingVisual = VISUAL_KEYS.filter(key => !reviews.some(r => r.category === key &&
       (r.status === 'evaluated' || r.status === 'difficult') && r.evidence &&
       (key === 'clutter' || key === 'emotionalImpact' ? r.score !== undefined : !missing.has(fields[key]))));
@@ -2279,7 +2279,9 @@ LANGUAGE: All output must be in clear, professional ENGLISH.`;
         actions.add(review.action.toLowerCase().trim());
         targets.add(key);
         experiments++;
-      } else if (review.intent === 'experiment' || !qaFindings.some(f => f.recommendedAction === review.action)) {
+      } else if (review.intent === 'experiment' || !qaFindings.some(f =>
+          f.category === review.category && f.recommendedAction === review.action &&
+          f.evidence[0]?.evidenceId === review.evidenceIds?.[0])) {
         delete review.action;
         delete review.intent;
       }

@@ -1,3 +1,4 @@
+import { reliableExtraction } from './_model-response.js';
 import { visualEvidenceLookup } from './_visual-assessments.js';
 import { mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { qaRuleKey } from '../src/utils/qa-identity.js';
@@ -235,7 +236,7 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
 
   // One issue can be visible in several places. Keep the evidence regions, but leave
   // them out of the identity so moving or discovering a region does not create an issue.
-  const entries = (input.structuredExtraction?.confidenceLevel?.trim().toLowerCase() === 'low' ? [] : comparisons)
+  const entries = (reliableExtraction(input.structuredExtraction?.confidenceLevel) ? comparisons : [])
     .filter(candidate => candidate.category !== 'language_mismatch' || hasOcr)
     .map(candidate => ({ candidate, key: JSON.stringify(candidate.evidence.map(({ region, ...item }) => evidenceKey(item))) }));
   entries.push(...findDirectiveConflicts(input.revisionPlan));
@@ -275,7 +276,9 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
     const sameTarget = (other: VisualAssessment) => evidenceId && other.evidenceIds?.length
       ? other.evidenceIds[0] === evidenceId : reviewTarget(other) === target;
     if (reviews.some(other => other !== review && sameTarget(other) && other.action !== review.action) ||
-        [...findings.values()].some(item => item.recommendedAction && canonical(item.recommendedAction) === canonical(review.action!)) ||
+        [...findings.values()].some(item => item.recommendedAction &&
+          canonical(item.recommendedAction) === canonical(review.action!) &&
+          (!evidenceId || !item.evidence[0]?.evidenceId || item.evidence[0].evidenceId === evidenceId)) ||
         [...findings.values()].some(item => item.evidence.some(e =>
           e.evidenceId && evidenceId ? e.evidenceId === evidenceId : canonical(e.value) === target))) continue;
     const category = review.category as QaCategory;
