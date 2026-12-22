@@ -178,6 +178,7 @@ export default function App() {
         ['invalid_image', t.analysisInvalidImage],
         ['model_blocked', t.analysisBlocked],
         ['model_empty', t.analysisEmpty],
+        ['model_incomplete', t.analysisIncomplete],
         ['model_auth', 'AI service access is unavailable.'],
         ['ai_configuration', 'AI analysis is not configured.'],
         ['ai_disabled', 'AI analysis is temporarily disabled.'],

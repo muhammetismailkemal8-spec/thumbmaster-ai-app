@@ -796,12 +796,8 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                             12:48
                           </div>
 
-                          {/* Active Badge */}
-                          <div className="absolute top-2 left-2 flex items-center space-x-1.5 bg-rose-600/95 backdrop-blur-sm text-white text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md shadow-md ring-1 ring-white/30">
-                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                            <span>Your Thumbnail</span>
-                          </div>
                         </div>
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-500">Your Thumbnail</span>
 
                         {/* Video Details */}
                         <div className="flex space-x-3 pt-1">

@@ -36,9 +36,20 @@ async function prepareImageForUpload(file: File) {
 
     context.fillStyle = '#000000';
     context.fillRect(0, 0, canvas.width, canvas.height);
+    context.imageSmoothingQuality = 'high';
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
-    for (const quality of [0.88, 0.8, 0.7, 0.6]) {
+    // Preserve fine edges in light, opaque sources without passing untrusted
+    // metadata through. Cap lossless payloads to protect local history space.
+    if (file.type === 'image/png' && file.size <= 512 * 1024) {
+      const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (png && png.size <= 256 * 1024) {
+        const processed = await measureThumbnail(png, 'processed_image');
+        processed.image.close();
+        return {dataUrl: await blobToDataUrl(png), findings:[...source.findings,...processed.findings], luma:sampleLuma(canvas)};
+      }
+    }
+    for (const quality of [0.94, 0.88, 0.8, 0.7, 0.6]) {
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
       if (blob && blob.size <= MAX_UPLOAD_IMAGE_BYTES) {
         const processed = await measureThumbnail(blob, 'processed_image');

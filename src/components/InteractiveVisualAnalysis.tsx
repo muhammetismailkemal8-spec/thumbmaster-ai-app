@@ -23,7 +23,7 @@ interface InteractiveVisualAnalysisProps {
   imageUrl?: string | null;
 }
 
-type CategoryKey = VisualAssessment['category'] | 'contradictions' | 'mobileView';
+type CategoryKey = VisualAssessment['category'] | 'contradictions' | 'mobileView' | 'curiosity';
 
 interface CategoryConfig {
   key: CategoryKey;
@@ -96,6 +96,7 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
     category('visualFocus', Crosshair, data.clarity),
     category('clutter', Layers),
     category('emotionalImpact', Smile),
+    category('curiosity', Sparkles, data.curiosity),
     category('titleMatch', Link2, data.titleThumbnailAlignment),
     ...(data.contradictions?.length ? [category('contradictions', AlertOctagon)] : []),
     category('mobileView', Smartphone),
@@ -106,8 +107,9 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
   const status = selectedCategory === 'readability' && noText ? 'no_text' :
     assessment?.status ?? (active?.score === undefined ? 'unavailable' : 'evaluated');
   const labels = assessment?.evidenceIds?.map(id => data.visualEvidence?.find(entry => entry.id === id)?.label).filter(Boolean);
-  const showConfidence = assessment && (status === 'evaluated' || status === 'difficult') && assessment.evidence;
+  const showConfidence = assessment?.explanation && assessment && (status === 'evaluated' || status === 'difficult') && assessment.evidence;
   const feedback = {
+    curiosity: data.curiosityReason,
     attention: data.perceptionAnalysis?.immediateGlanceImpression || data.perceptionAnalysis?.figureGroundSalience || data.summary,
     readability: data.textOverlayFeedback, visualFocus: data.perceptionAnalysis?.figureGroundSalience,
     clutter: data.perceptionAnalysis?.cognitiveLoadVerdict?.replaceAll('_',' '),
@@ -309,12 +311,13 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
           <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-5 space-y-3 text-sm text-slate-300 break-words" aria-live="polite">
             {active && selectedCategory && <>
               <h3 className="text-white font-semibold">{active.label} {active.score !== undefined && <span className="float-right">{active.score}/100</span>}</h3>
-              {!mobile && selectedCategory !== 'contradictions' && <p className="text-xs text-sky-300">{active.score !== undefined && !showConfidence && status !== 'no_text' ? t.scoreOnly : t.reviewStatus[status]}{showConfidence && <> · {t.modelConfidence} · {assessment.confidence}</>}</p>}
+              {!mobile && selectedCategory !== 'contradictions' && <p className="text-xs text-sky-300">{active.score !== undefined && !showConfidence && status !== 'no_text' && !(selectedCategory === 'curiosity' && data.curiosityReason) ? t.scoreOnly : t.reviewStatus[status]}{showConfidence && <> · {t.modelConfidence} · {assessment.confidence}</>}</p>}
               {status === 'no_text' && active.score !== undefined && <p>{t.subjectLegibility}</p>}
               {assessment?.partialEvidence && <p>{t.partialEvidence}</p>}
               {!assessment?.partialEvidence && status === 'insufficient' && active.score !== undefined && <p>{t.overlayEvidenceMissing}</p>}
               {selectedCategory === 'clutter' && <p>{t.clutterMeaning}</p>}
-              {status !== 'no_text' && <p>{assessment?.explanation || (!assessment && feedback[selectedCategory])}</p>}
+              <p>{mobile && feedback.mobileView && <strong>{t.aiMobile} · </strong>}{assessment?.explanation || (!assessment && feedback[selectedCategory])}</p>
+              {selectedCategory === 'curiosity' && data.curiosityReason && <p>{t.qaEvidence} · {data.visualEvidence?.find(e=>e.id===data.curiosityEvidenceId)?.label}</p>}
               {assessment?.evidence && <p>{t.qaEvidence} · {labels?.length ? labels.join(' · ') : assessment.evidence}</p>}
               {revision && <a className="block text-sky-300 underline" href={`#qa-finding-${encodeURIComponent(revision.id)}`}>
                 {t.recommendedFix} · {t.qaRevisionViewFinding}

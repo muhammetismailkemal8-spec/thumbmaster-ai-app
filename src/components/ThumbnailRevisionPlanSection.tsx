@@ -1,3 +1,4 @@
+import { legacyRevisions, editRelation } from '../utils/design-revisions';
 import { getQaFindingRegions } from '../utils/qa-regions';
 import React, { useState } from 'react';
 import { Copy } from 'lucide-react';
@@ -8,9 +9,13 @@ import { smartPlan, readRevisionProgress, saveRevisionProgress } from '../utils/
 export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan?: ReturnType<typeof smartPlan>; onRegion?: (f:QaFinding)=>void }> = ({ data, plan, onRegion }) => {
   const { t } = useLanguage();
   const items = plan ?? smartPlan(data.qaFindings,t);
-  const strengths = (data.visualAssessments?.filter(r => r.intent === 'strength' && r.evidence && r.explanation) ?? [])
-    .slice(data.coverage ? 1 : 0);
-  const experiments = data.visualAssessments?.filter(r => r.intent === 'experiment' && r.action && r.evidence && r.explanation) ?? [];
+  const strengths = data.visualAssessments?.filter(r => r.intent === 'strength' && r.evidence && r.explanation) ?? [];
+  const legacy = data.engineVersion ? [] : legacyRevisions(data).rows;
+  const experiments = [...(data.visualAssessments ?? []).filter(r => r.intent === 'experiment'),
+    ...(data.extraExperiments ?? []), ...legacy].filter((r,i,list) => r.action && r.evidence && r.explanation &&
+      !items.some(item=>editRelation(item.action,r.action!)==='duplicate' ||
+      (item.finding.evidence[0]?.evidenceId === r.evidenceIds?.[0] && editRelation(item.action,r.action!)==='conflict')) &&
+      !list.slice(0,i).some(other=>other.action && editRelation(other.action,r.action!)==='duplicate'));
   const section = (item: typeof items[number]) => item.finding.checkType === 'browser_image_measurement'
     ? t.technicalHeading : item.severity === 'critical' ? t.criticalFixes : t.improvementsHeading;
   const [progress, setProgress] = useState<RevisionProgress[]>(() => {
@@ -40,9 +45,10 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
   };
 
   const copyChecklist = async () => {
-    const lines = items.map(({ findingId, action }) =>
-      `[${completed.has(findingId) ? 'x' : ' '}] ${action}`,
+    const lines = items.map(({ findingId, action, finding }) =>
+      `[${completed.has(findingId) ? 'x' : ' '}] ${action}${finding.verification ? ' — '+finding.verification : ''}`,
     );
+    if (experiments.length) lines.push(t.experimentsHeading, ...experiments.map(row => '• ' + row.action));
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       setCopyStatus('copied');
@@ -55,7 +61,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
     <section aria-labelledby="revision-checklist-title" className="min-w-0 space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="revision-checklist-title" className="text-lg font-bold text-white">{t.qaRevisionChecklist}</h2>
-        {items.length > 0 && (
+        {(items.length > 0 || experiments.length > 0) && (
           <button type="button" onClick={copyChecklist} className="flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold hover:bg-slate-800">
             <Copy className="h-4 w-4" />
             {t.qaRevisionCopy}
@@ -67,7 +73,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
         <h3 className="font-semibold">{t.strengthHeading}</h3>
         {strengths.map(r => <p key={r.category}>{r.evidence} · {r.explanation}</p>)}
       </div>}
-      {(data.analysisCompletion === 'complete' || (data.coverage?.visual === 6 && data.coverage.core === 5)) && !data.qaFindingsUnavailable &&
+      {(data.analysisCompletion === 'complete' || (!data.analysisCompletion && data.coverage?.visual === 6 && data.coverage.core === 5)) && !data.qaFindingsUnavailable &&
         !data.qaFindings?.some(f => f.severity === 'critical') && <p className="text-sm text-slate-300">{t.noCritical}</p>}
       {items.length === 0 ? (
         <p className="text-sm text-slate-300">{t.qaRevisionEmpty}</p>
@@ -88,6 +94,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
                   <input type="checkbox" checked={completed.has(findingId)} onChange={() => toggle(findingId)} className="mt-1 h-4 w-4 shrink-0 accent-amber-400" />
                   <span className="min-w-0 break-words">{action}</span>
                 </label>
+                {finding.verification && <p className="pl-7 text-xs text-slate-300">{t.verifyEdit} · {finding.verification}</p>}
                 <a className="inline-block pl-7 text-xs font-semibold text-sky-300 underline" href={`#qa-finding-${encodeURIComponent(findingId)}`}>
                   {t.qaStatuses[severity === 'critical' ? 'critical' : 'warning']} · {t.qaRevisionViewFinding}
                 </a>
@@ -104,8 +111,9 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
       {experiments.length > 0 && <div className="space-y-2 rounded-lg border border-slate-700 p-3 text-sm break-words">
         <h3 className="font-semibold text-sky-200">{t.experimentsHeading}</h3>
         <p className="text-xs text-slate-400">{t.experimentNote}</p>
-        {experiments.map(r => <div key={r.category}><p>{r.action}</p>
-          <p className="text-xs text-slate-300">{r.evidence} · {r.explanation}</p></div>)}
+        {experiments.map((r,i) => <div key={i}><p>{r.action}</p>
+          <p className="text-xs text-slate-300">{r.evidence} · {r.explanation}</p>
+          {r.verification && <p className="text-xs text-slate-300">{t.verifyEdit} · {r.verification}</p>}</div>)}
       </div>}
     </section>
   );

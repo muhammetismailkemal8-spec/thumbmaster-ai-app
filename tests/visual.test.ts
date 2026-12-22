@@ -8,7 +8,8 @@ test('visual contract binds exact evidence, limits optional arrays and rejects u
   const boxes = Array.from({length:10}, (_,i)=>({evidence:'lamp',box_2d:[i*90,20,i*90+80,300]}));
   const [item] = readVisualAssessments([{...row, boxes, explanation:'a'.repeat(301)}], extraction);
   assert.equal(item.regions.length,8);
-  assert.equal(item.explanation,undefined);
+  assert.equal(item.explanation,'a'.repeat(301));
+  assert.equal(readVisualAssessments([{...row,explanation:'a'.repeat(901)}],extraction)[0].explanation,undefined);
   for(const change of [{confidence:'low'}, {evidence:'face'}, {evidence:'a'.repeat(161)}]){
     assert.equal(readVisualAssessments([{...row,boxes,...change}],extraction)[0].regions.length,0);
   }
@@ -54,7 +55,8 @@ test('same source and upload retain two pieces of evidence per technical issue',
   assert.equal(introduced.length,2);
 });
 test('widescreen recommendations distinguish small deviations from larger crops',async()=>{
-  for(const [width,expected] of [[1600,'passed'],[1616,'minor'],[1617,'major'],[1584,'minor'],[1583,'major']] as const)
+  for (const [w,h] of [[1151,639],[986,552]]) assert.equal((await measure(w,h,'source_image'))[1].severity,'minor');
+  for(const [width,expected] of [[1600,'passed'],[1616,'minor'],[1617,'minor'],[1625,'major'],[1584,'minor'],[1583,'minor'],[1575,'major']] as const)
     assert.equal((await measure(width,900,'source_image'))[1].severity,expected);
 });
 import { smartPlan } from '../src/utils/qa-revisions.js';
@@ -71,7 +73,9 @@ test('Smart plan orders supported visual edits, rejects competing actions and gr
   const result = smartPlan([...findings,...await measure(986,552,'source_image'),...await measure(986,552,'processed_image')],englishTranslations);
   assert.deepEqual(result.map(item=>item.priority),[4,5,6]);
   assert.ok(result.every(item=>item.findingId===item.finding.id));
-  assert.deepEqual(getAnalyzeQaFindings({hasImage:true,reviews:[reviews[0],{...reviews[0],action:'Brighten the lamp.'}]}),[]);
+  const opposite = {...reviews[0],action:'Brighten the lamp.'};
+  assert.deepEqual(getAnalyzeQaFindings({hasImage:true,reviews:[reviews[0],opposite]})?.map(f=>f.recommendedAction),[reviews[0].action]);
+  assert.deepEqual(getAnalyzeQaFindings({hasImage:true,reviews:[{...reviews[0],confidence:'medium'},opposite]})?.map(f=>f.recommendedAction),[opposite.action]);
 });
 
 test('optional design edits abstain on unsupported claims and ungrounded text',()=>{
@@ -239,4 +243,18 @@ test('do not convert timestamps, dates, serial labels, roulette or spaced multip
     assert.equal(compatibleQuantityContext('7 Tools',[line],'7',line.includes('32')?'32':'5'),false,line);
   }
   assert.ok(compatibleQuantityContext('7 yapay zekâ aracı',['5','TOOLS'],'7','5'));
+});
+
+test('V6 typed actions support design experiments and removal without performance promises',()=>{
+  for (const [action,actionType,intent,accepted] of [
+    ['Test a 10% larger [o0].','scale','experiment',true],
+    ['Remove [o0] from the busy corner.','remove','improve',true],
+    ['Increase [o0] CTR by 10%.','scale','experiment',false],
+    ['Move [o1] left.','position','improve',false],
+    ['Highlight [o0] against the wall.','separation','improve',true],
+    ['[o0] çevresini koyulaştır.','lighting','improve',true],
+  ] as const) {
+    const [r]=readVisualAssessments([{...row,evidenceIds:['o0'],explanation:'The lamp competes with the text.',action,actionType,intent}],extraction);
+    assert.equal(Boolean(r.action),accepted,action);
+  }
 });

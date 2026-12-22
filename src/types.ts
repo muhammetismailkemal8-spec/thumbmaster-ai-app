@@ -280,6 +280,7 @@ export interface QaFinding {
   severity: ContradictionItem['severity'] | 'passed';
   action?: 'NO_CHANGE';
   recommendedAction?: string;
+  verification?: string;
   measurement?: { rule: string; threshold?: string };
   confidence: 'high' | 'medium';
   description: string;
@@ -303,6 +304,11 @@ export interface ViewerInstinctObservation {
 }
 
 export interface AnalysisResult {
+  engineVersion?: 6;
+  extraExperiments?: VisualAssessment[];
+  curiosityReason?: string;
+  curiosityEvidenceId?: string;
+  locatedCategories?: number;
   visualEvidence?: VisualEvidence[];
   analysisCompletion?: 'complete' | 'partial';
   coverage?: { core: number; visual: number; missingVisual: string[] };
@@ -454,7 +460,7 @@ export interface SavedAudit {
   concept?: ConceptResult;
 }
 
-export const VISUAL_LIMITS = { regions: 8, evidence: 160, description: 300, actions: 10 } as const;
+export const VISUAL_LIMITS = { regions: 8, evidence: 160, description: 900, actions: 10 } as const;
 export interface VisualEvidence {
   id: string;
   kind: 'object' | 'text';
@@ -462,6 +468,8 @@ export interface VisualEvidence {
   confidence: 'low' | 'medium' | 'high';
 }
 export interface VisualAssessment {
+  actionType?: import('./utils/design-revisions.js').EditType;
+  verification?: string;
   evidenceIds?: string[];
   intent?: 'strength' | 'experiment' | 'improve';
   category: typeof VISUAL_KEYS[number];

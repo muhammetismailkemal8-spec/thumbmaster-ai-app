@@ -942,7 +942,8 @@ test('analysis characterizes score capping for a model contradiction', async (t)
   assert.equal(status, 200);
   assert.equal(body.data.overallCtrScore, 40);
   assert.equal(body.data.rawScore, 44.25);
-  assert.equal(body.data.ctrGrade, 'F');
+  assert.equal(body.data.analysisCompletion,'partial');
+  assert.equal(body.data.ctrGrade, undefined);
   assert.equal(body.data.contradictions[0].type, 'numeric_conflict');
 });
 
@@ -2860,7 +2861,8 @@ test('protected QA branch works without Redis, counts retries and never applies 
   assert.equal(evidenceChecks.regionIssues.REGION_EVIDENCE_MISMATCH,2);
   assert.deepEqual([availableCoreScores, availableVisualAssessments, missingVisual.length, missingCore.length],[0,0,6,5]);
   assert.deepEqual([generatedRecommendations,visualEdits,optionalExperiments,rejectedRecommendations,scoringRuleCount],[0,0,0,0,0]);
-  assert.deepEqual(base, { operation: 'analyze-thumbnail', stage: 'analysis_validated',
+  assert.deepEqual(base, { revisionSources:{visual:0,tips:0,prioritized:0,directives:0}, conflict:0, duplicate:0, repeated:false, inconsistentStrength:false, legacyRejected:0,
+    locatedCategories:1,finalRecommendations:0,operation: 'analyze-thumbnail', stage: 'analysis_validated',
     receivedRegions: 16, assessmentCategories: ['attention','readability','clutter'],
     categoryChecks: {normalizedCategories: 2, missingAssessmentCategories:['visualFocus'],
       regionReasons:{UNKNOWN_REGION_CATEGORY:0,MISSING_REGION_CATEGORY:0,INVALID_CATEGORY_TYPE:0,
@@ -3032,7 +3034,8 @@ test('v2 scores zero without imputing missing or inapplicable data', async t => 
     structuredExtraction:{visibleObjects:['laptop']} };
   const {body} = await analyzeModelReply(t, JSON.stringify(base));
   assert.equal(body.data.overallCtrScore,0);
-  assert.equal(body.data.ctrGrade,'F');
+  assert.equal(body.data.analysisCompletion,'partial');
+  assert.equal(body.data.ctrGrade,undefined);
   for(const status of ['not_applicable','insufficient']) {
     const result = await analyzeModelReply(t,JSON.stringify({...base,readability:90,
       visualAssessments:[{category:'readability',confidence:'medium',status}]}));
@@ -3130,8 +3133,11 @@ test('explicit schema rejection retries only the base contract and retains groun
   assert.equal(visualAssessments.items.properties.boxes, undefined);
   assert.equal(visualRegions.items.properties.box_2d.items.type, 'NUMBER');
   assert.equal(visualRegions.items.required.includes('category'), true);
-  assert.deepEqual(second.responseSchema, { ...first.responseSchema, properties });
-  assert.doesNotMatch(JSON.stringify(requests[1].systemInstruction), /visualAssessments/);
+  check(second.responseSchema);
+  assert.deepEqual(second.responseSchema.properties.visualAssessments,visualAssessments);
+  assert.deepEqual(second.responseSchema.properties.visualRegions,visualRegions);
+  assert.ok(JSON.stringify(second.responseSchema).length < JSON.stringify(first.responseSchema).length);
+  assert.match(JSON.stringify(requests[1].systemInstruction), /visualAssessments/);
   const data = (res.body as any).data;
   assert.deepEqual(data.visualAssessments, []);
   assert.equal(data.qaFindings[0].severity, 'critical');
@@ -3245,7 +3251,11 @@ test('compact Gemini request keeps V2 evidence and UI fields without duplicate p
   for (const field of [fields.visualRegions,fields.visualAssessments])
     assert.deepEqual(field.items.properties.category.enum,VISUAL_KEYS);
   assert.ok(JSON.stringify(requests[0].systemInstruction).includes(VISUAL_KEYS.join(', ')));
-  assert.ok(fields.structuredExtraction && fields.contradictions && fields.revisionPlan && fields.abTestDetails);
+  assert.ok(fields.structuredExtraction && fields.contradictions && fields.curiosityReason);
+  for (const key of ['revisionPlan','abTestDetails','aiImagePrompt','prioritizedImprovements','actionableTips'])
+    assert.equal(fields[key],undefined);
+  assert.ok(JSON.stringify(schema).length<9000);
+  assert.ok(JSON.stringify(requests[0].systemInstruction).length<6000);
   const perception = fields.perceptionAnalysis;
   assert.deepEqual(Object.keys(perception.properties).sort(), [
     'cognitiveLoadVerdict', 'estimatedVisualFlow', 'figureGroundSalience', 'immediateGlanceImpression',
@@ -3349,6 +3359,7 @@ function casinoFixture() {
   const categories=['attention','readability','visualFocus','clutter','emotionalImpact','titleMatch'];
   return {
     visualImpact:85,readability:90,clarity:88,curiosity:96,titleThumbnailAlignment:100,
+    curiosityReason:'The glowing symbol raises the question of how the device works.',curiosityEvidenceId:'o1',
     structuredExtraction:{visibleObjects:['player wearing glasses','smart glasses with AI symbol','red arrow',
       'roulette table','chips','spectator'],ocrText:['Cheating','32'],confidenceLevel:'high'},
     contradictions:[{...numericContradiction,titleValue:'7',thumbnailValue:'32'}],
@@ -3602,4 +3613,95 @@ test('audit: weak alignment does not erase a grounded explanation or endorse an 
   const mixed=await analyzeModelReply(t,JSON.stringify({...model,contradictions:[numericContradiction]}));
   assert.equal(mixed.body.data.visualAssessments[0].partialEvidence,true);
   assert.equal(mixed.body.data.visualAssessments[0].explanation,undefined);
+});
+
+test('V6 rejects parseable MAX_TOKENS without retry or leaked model data',async t=>{
+  const {submit,requests,logs}=analysisTransport(t,()=>Response.json({candidates:[{
+    finishReason:'MAX_TOKENS',content:{parts:[{text:JSON.stringify({...casinoFixture(),summary:'PRIVATE_SIGNAL'})}]}
+  }]}));
+  const response=await submit();
+  assert.equal(response.statusCode,502);
+  assert.equal((response.body as any).code,'model_incomplete');
+  assert.equal(requests.length,1);
+  assert.match(logs.join(''),/GEMINI_TRUNCATED/);
+});
+
+test('V6 grounded compatible edits survive the real handler, conflict winner and checklist agree',async t=>{
+  for(const [first,second,count] of [
+    ['Highlight [o0] against the reflections.','Frame [o0] against the dark area.',2],
+    ['Enlarge [o0].','Shrink [o0].',1],
+    ['[o0] parlaklığını artır.','[o0] çevresindeki yansımaları azalt.',2],
+  ] as const) {
+    const fixture=casinoFixture();
+    const rows=fixture.visualAssessments;
+    Object.assign(rows[0],{action:first,intent:'improve',verification:'Inspect the feed at phone size.'});
+    Object.assign(rows[2],{action:second,evidenceIds:['o0'],intent:'improve'});
+    const {body}=await analyzeModelReply(t,JSON.stringify(fixture));
+    const edits=body.data.qaFindings.filter((f:any)=>f.evidence[0].evidenceId==='o0');
+    assert.equal(edits.length,count);
+    assert.equal(new Set(edits.map((e:any)=>e.id)).size,count);
+    const html=await renderAnalysisReport(body.data);
+    assert.match(html,/Inspect the feed at phone size/);
+    assert.doesNotMatch(html,/Shrink player/);
+  }
+});
+
+test('V6 carries grounded old and new revisions into one plan with no duplicated tips',async t=>{
+  const fixture={...casinoFixture(),actionableTips:['Isolate the chips against the table.'],
+    prioritizedImprovements:[{observation:'The chips blend into felt.',suggestedAction:'Isolate the chips against the table.'}],
+    revisionPlan:{adjustDirectives:[{targetElement:'roulette table',instruction:'Darken the roulette table.',impactReason:'Reflections compete.'}]}};
+  const {body}=await analyzeModelReply(t,JSON.stringify(fixture));
+  const {smartPlan}=await import('../src/utils/qa-revisions.js');
+  const {englishTranslations}=await import('../src/i18n/translations.js');
+  const actions=smartPlan(body.data.qaFindings,englishTranslations).map(r=>r.action);
+  assert.equal(actions.length,3);
+  assert.ok(actions.includes('Darken the roulette table.'));
+  assert.ok(actions.includes('Isolate the chips against the table.'));
+  assert.equal(body.data.extraExperiments.length,0);
+});
+
+test('V6 partial scores keep valid observations but never show an A+ grade',async t=>{
+  const f=casinoFixture();
+  f.visualAssessments=[];
+  const {body}=await analyzeModelReply(t,JSON.stringify(f));
+  assert.equal(body.data.coverage.visual,0);
+  assert.equal(body.data.ctrGrade,undefined);
+  assert.equal(body.data.overallAssessmentScore,undefined);
+  assert.match(await renderAnalysisReport(body.data),/Provisional core score/);
+});
+
+test('V6 usage reports unavailable counts as null and counts image and thought tokens once',async()=>{
+  const {usageSummary}=await import('../api/_gemini-errors.js');
+  assert.equal(usageSummary({} as any,'gemini-3.1-flash-lite').estimatedUsd,null);
+  const r=usageSummary({usageMetadata:{promptTokenCount:1000,candidatesTokenCount:400,thoughtsTokenCount:100,
+    promptTokensDetails:[{modality:'IMAGE',tokenCount:500}]}} as any,'gemini-3.1-flash-lite');
+  assert.equal(r.estimatedUsd,0.001);
+  assert.equal(r.image,500);
+});
+
+test('V6 does not upgrade repeated explanations, unsupported curiosity or missing independent scores to full confidence',async t=>{
+  for (const mode of ['missing','repeated','weak','logo']) {
+    const f=casinoFixture();
+    if(mode==='missing') f.curiosityEvidenceId='o15';
+    if(mode==='repeated') f.visualAssessments[2].explanation=f.visualAssessments[0].explanation;
+    if(mode==='weak') f.visualImpact=0;
+    if(mode==='logo') f.visualRegions[0].box_2d=[0.1,0.2,0.6,0.8];
+    const {body}=await analyzeModelReply(t,JSON.stringify(f));
+    if(mode==='logo'){
+      assert.equal(body.data.visualAssessments[2].regions.length,0);
+      assert.equal(body.data.analysisCompletion,'complete');
+      assert.equal(body.data.clarity,88);
+    }else{
+      assert.equal(body.data.analysisCompletion,'partial');
+      assert.equal(body.data.ctrGrade,undefined);
+    }
+  }
+});
+test('V6 recovers old, grounded recommendations on saved reports without requiring another model call',async()=>{
+  const report = {structuredExtraction:{visibleObjects:['lamp'],confidenceLevel:'high'},actionableTips:['Highlight the lamp against the wall.']};
+  const markup = await renderAnalysisReport(report as any);
+  const plan = markup.match(/<section aria-labelledby="revision-checklist-title"[\s\S]*?<\/section>/)?.[0] ?? '';
+  assert.match(plan,/Highlight the lamp against the wall/);
+  assert.match(plan,/Optional experiments/);
+  assert.doesNotMatch(plan,/checkbox/);
 });

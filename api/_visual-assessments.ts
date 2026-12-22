@@ -1,3 +1,4 @@
+import { actionable, actionTypes } from '../src/utils/design-revisions.js';
 import { evidenceIndex, evidenceDiagnostics, referenceSlots, resolveReferences } from './_visual-evidence.js';
 import { reliableExtraction } from './_model-response.js';
 import { Type } from '@google/genai';
@@ -6,9 +7,10 @@ import { fromGeminiBox } from '../src/utils/qa-regions.js';
 
 export const visualInstruction = `
 Observe the image before using metadata. In structuredExtraction list primary then secondary visibleObjects (distinct instances separately, short specific labels) and legible ocrText (exact lines). Their zero-based positions define IDs: o0 = first object, o1 = second, t0 = first text. Use bare IDs only (o0..o15, t0..t15) in reference fields, never labels, brackets or one-based numbers. Reference only existing slots. Reuse IDs across categories. Brackets belong only in action prose. Never infer image text from the title.
-Use only these keys in visualAssessments and visualRegions: ${VISUAL_KEYS.join(', ')}. Return one independent row for each of the six categories. Use evidenceIds: [] for insufficient, no_text or not_applicable. For each evaluation give unique evidenceIds (primary first), confidence and a short explanation of the visible relationship (max ${limits.description} characters). Abstain when uncertain.
+Use only these keys in visualAssessments and visualRegions: ${VISUAL_KEYS.join(', ')}. Return one independent row for each of the six categories. Use evidenceIds: [] for insufficient, no_text or not_applicable. For each evaluation give unique evidenceIds (primary first), confidence and an explanation of the visible relationship (max ${limits.description} characters). Abstain when uncertain.
 attention: dominance and competing cues including arrows. readability: small-screen text, occlusion and separation, t IDs only, difficult or no_text if appropriate. visualFocus: foreground hierarchy and instant message. clutter: score organization and negative space, not object count (higher is cleaner). emotionalImpact: score narrative tension or surprise in context, no face required. titleMatch: distinguish full, partial, uncertain or contradictory support. No contradiction alone does not imply a perfect match. Supply independent scores for clutter and emotionalImpact when grounded. Never copy clarity or curiosity.
-Use intent strength for concrete successes. Only suggest an action for a visible issue (improve) or a distinct optional A/B alternative (experiment), with the purpose in explanation. In action refer to cited targets as [o0] or [t0] using the actual IDs. No generic changes, promises or arbitrary numbers. At most ${limits.actions} edits.
+Use intent strength for concrete successes. Only suggest an action for a visible issue (improve) or a distinct optional A/B alternative (experiment), with the purpose in explanation. In action refer to cited targets as [o0] or [t0] using the actual IDs. Use actionType and verification for edits: explain the problem and why it matters, specify a change to the primary evidence, expected effect and a way to check it at feed size. Compatible changes may share a target. Test numeric size changes only as experiments. Give strong designs optional alternatives only when useful. Never promise results.
+Trace arrows from tail to tip and identify the actual target, distinguishing small logos from their host objects. Cover entire words in text boxes. Localize specific competing details, never invent a box for a global issue. Explain each category independently even for shared evidence. For no_text explain subject clarity without an OCR claim. At most ${limits.actions} edits.
 Optional visualRegions: at most ${limits.regions} total. Each must copy a row category and ONE of its evidenceIds as evidenceId. box_2d is [ymin,xmin,ymax,xmax] in 0–1000 on the full JPEG. Omit uncertain boxes. No eye tracking or measured contrast claims.`;
 
 const str = { type: Type.STRING };
@@ -20,7 +22,10 @@ export const visualSchema = {
     category: categorySchema,
     status: { ...str, enum: ['evaluated','no_text','difficult','not_applicable','insufficient'] },
     confidence: { ...str, enum: ['low','medium','high'] },
-    evidenceIds: { type: Type.ARRAY, items: referenceSchema }, intent: { ...str, enum: ['strength','improve','experiment'] }, explanation: str, score: { type: Type.NUMBER }, action: str,
+    evidenceIds: { type: Type.ARRAY, items: referenceSchema },
+    intent: { ...str, enum: ['strength','improve','experiment'] },
+    explanation: str, score: { type: Type.NUMBER },
+    action: str, actionType: {...str, enum: [...actionTypes]}, verification: str,
   }, required: ['category','status','confidence','evidenceIds'] },
 };
 
@@ -145,6 +150,7 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
       (status === 'no_text' || (status === 'not_applicable' && extraction?.thumbnailTextAmount === 'none'));
     if (status === 'not_applicable' || textAbsent) {
       result.status = textAbsent ? 'no_text' : 'not_applicable';
+      if (textAbsent && valid(explanation, limits.description) && !/[\[\]]/.test(explanation)) result.explanation = explanation;
       rejectAll(mismatch);
       continue;
     }
@@ -189,15 +195,21 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
     }
     if (!partial && ['clutter','emotionalImpact'].includes(category) && Number.isFinite(score) && score >= 0 && score <= 100)
       result.score = Math.round(score);
-    if (result.explanation && row.intent === 'strength') result.intent = 'strength';
+    if (result.explanation && (row.intent === 'strength' || row.actionType === 'preserve')) result.intent = 'strength';
     if (result.explanation && valid(row.action, limits.description) &&
         (row.intent === undefined || row.intent === 'improve' || row.intent === 'experiment')) {
       const ambiguous = [...index.entries.values()].filter(item =>
         lookup(item.label, category) === lookup(evidence, category)).length > 1;
       const action = ambiguous && !(refs && row.action.includes('[')) ? undefined :
-        supportedAction(row.action, evidence, refs?.items);
+        supportedAction(row.action, evidence, refs?.items, row.intent, row.actionType);
       if (action) {
         result.action = action;
+        if (actionTypes.includes(row.actionType)) result.actionType = row.actionType;
+        if (valid(row.verification, limits.description) &&
+            !/\b(ctr|views|guarantee\w*|subscribers)\b|garanti|izlenme/i.test(row.verification)) {
+          const verification = refs ? resolveProse(row.verification, refs.items) : row.verification;
+          if (valid(verification, limits.description)) result.verification = verification;
+        }
         result.intent = row.intent === 'experiment' || /^\s*(test|try|experiment)\b/i.test(action) ? 'experiment' : 'improve';
       }
     }
@@ -246,7 +258,7 @@ function resolveProse(raw: string, refs: VisualEvidence[]) {
   return invalid ? undefined : text;
 }
 
-function supportedAction(raw: string, evidence: string, refs?: VisualEvidence[]) {
+function supportedAction(raw: string, evidence: string, refs?: VisualEvidence[], intent?: string, type?: VisualAssessment["actionType"]) {
   // Validate the instruction before inserting any model-extracted text.
   let template = raw;
   if (refs && raw.includes('[')) {
@@ -261,8 +273,8 @@ function supportedAction(raw: string, evidence: string, refs?: VisualEvidence[])
         /[\p{L}\d+%$]/u.test(raw[start+evidence.length] ?? '')) return;
     template = raw.slice(0,start) + ' ' + raw.slice(start + evidence.length);
   }
-  if (/\d|\b(?:add|remove|replace|delete|ctr|guarantee\w*|better|attractive|views|subscribers)\b/i.test(template) ||
-      !/\b(enlarge|move|align|simplify|isolate|separate|dim|increase|reduce|brighten|darken|crop|reposition|shift|soften|clarify|emphasize)\b/i.test(template)) return;
+  if (type !== undefined && (!actionTypes.includes(type) || type === 'preserve')) return;
+  if (!actionable(template, intent === 'experiment' || /^\s*(test|try|experiment|dene)\b/i.test(raw), type)) return;
   const action = refs ? resolveProse(raw,refs) : raw;
   return action && action.length <= limits.description ? action : undefined;
 }

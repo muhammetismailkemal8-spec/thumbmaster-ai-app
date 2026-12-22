@@ -39,8 +39,8 @@ export async function measureThumbnail<T extends DecodedImage = ImageBitmap>(
   const limit = scope === 'source_image' ? MAX_SOURCE_IMAGE_BYTES : MAX_UPLOAD_IMAGE_BYTES;
   const delta = Math.abs(width / height - 16 / 9);
   const preferredRatio = delta <= 0.002;
-  // Below 1% relative width difference the crop is small. Keep the measurement as advice.
-  const nearWidescreen = delta <= 16 / 9 * 0.01 + Number.EPSILON;
+  // Below 1.5% relative width difference the crop is small. Keep the measurement as advice.
+  const nearWidescreen = delta <= 16 / 9 * 0.015 + Number.EPSILON;
   const divisor = gcd(width, height);
 
   const finding = (

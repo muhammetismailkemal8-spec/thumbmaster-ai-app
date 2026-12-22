@@ -20,7 +20,7 @@ function invalidRequest(message: unknown) {
 }
 
 export class ResponseFailure extends Error {
-  constructor(readonly code: 'GEMINI_EMPTY_RESPONSE' | 'GEMINI_SAFETY_BLOCKED') { super(code); }
+  constructor(readonly code: 'GEMINI_TRUNCATED' | 'GEMINI_INCOMPLETE' | 'GEMINI_EMPTY_RESPONSE' | 'GEMINI_SAFETY_BLOCKED') { super(code); }
 }
 
 export function geminiFailure(error: unknown) {
@@ -47,4 +47,23 @@ export function geminiFailure(error: unknown) {
     return 'GEMINI_UNKNOWN_ERROR';
   };
   return { providerStatus, errorCode: classify() };
+}
+
+export function usageSummary(response: import('@google/genai').GenerateContentResponse, model: string) {
+  const usage = response.usageMetadata;
+  const count = (n?: number) => n !== undefined && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  const input = count(usage?.promptTokenCount);
+  const output = count(usage?.candidatesTokenCount);
+  const thinking = count(usage?.thoughtsTokenCount);
+  const image = count(usage?.promptTokensDetails?.find(d => d.modality === 'IMAGE')?.tokenCount);
+  // Public catalog estimate, USD per million tokens. Never add image tokens to prompt twice.
+  const estimatedUsd = model === 'gemini-3.1-flash-lite' && input !== null && output !== null &&
+    thinking !== null && !usage?.cachedContentTokenCount
+    ? (input * 0.25 + (output + thinking) * 1.5) / 1e6 : null;
+  const reason = response.candidates?.[0]?.finishReason;
+  const modelVersion = response.modelVersion;
+  return { promptVersion: 'v6',
+    modelVersion: modelVersion && /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?(?:-\d{3})?$/.test(modelVersion) ? modelVersion : null,
+    finishReason: reason && ['STOP','MAX_TOKENS','SAFETY','BLOCKLIST','PROHIBITED_CONTENT','SPII','IMAGE_SAFETY','OTHER'].includes(reason) ? reason : null,
+    input, output, thinking, image, estimatedUsd };
 }

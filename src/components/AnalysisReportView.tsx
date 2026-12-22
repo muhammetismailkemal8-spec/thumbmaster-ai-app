@@ -144,7 +144,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
                     />
                   ))}
                 </div>
-                <div className="absolute top-2 left-2 bg-slate-900/80 text-xs px-2 py-0.5 rounded text-slate-300 font-mono">
+                <div className="sr-only">
                   {t.analyzedThumbnail}
                 </div>
               </div>
@@ -184,12 +184,14 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
               <p className="my-2 text-amber-300">{t.missingScores}</p><p className="text-xs text-slate-300">{t.scoreInfo}</p>
               {missingRatings.length > 0 && <p className="mt-2 text-xs text-amber-200">{t.missingRatings} · {missingRatings.join(', ')}</p>}
             </> : <>
-            <p className="mt-2 text-4xl font-black text-white">{Number.isFinite(data.overallCtrScore) ? data.overallCtrScore : '—'}<span className="text-sm font-normal text-slate-400">/100</span></p>
-            {data.ctrGrade && <p className="mt-2 text-sm font-semibold text-emerald-300">{t.gradeLabel}: {data.ctrGrade}</p>}
-              {data.isCapped && <p className="text-xs mt-2 text-amber-300">{t.weightedBase} {data.rawScore} → {t.finalScore} {data.overallCtrScore}</p>}
+            {data.analysisCompletion === 'partial' && <p className="my-2 text-xs font-bold text-amber-200">{t.provisional}</p>}
+            <p className={data.analysisCompletion === 'partial' ? 'text-xl text-amber-100' : 'mt-2 text-4xl font-black text-white'}>{Number.isFinite(data.overallCtrScore) ? data.overallCtrScore : '—'}<span className="text-sm font-normal text-slate-400">/100</span></p>
+            {data.analysisCompletion !== 'partial' && data.ctrGrade && <p className="mt-2 text-sm font-semibold text-emerald-300">{t.gradeLabel}: {data.ctrGrade}</p>}
+              {data.isCapped && <p className="text-xs mt-2 text-amber-300">{t.weightedBase} {data.rawScore} → {data.analysisCompletion === 'partial' ? t.provisional : t.finalScore} {data.overallCtrScore}</p>}
             </>}
             {data.coverage && <p className="mt-2 text-xs text-sky-200">{t.scoreCoverage(data.coverage.core,data.coverage.visual)}</p>}
-            {data.analysisCompletion === 'partial' && <p className="mt-2 text-xs text-amber-300">{t.partialAnalysis}</p>}
+            {data.analysisCompletion === 'partial' && !Number.isFinite(data.overallCtrScore) && <p className="mt-2 text-xs text-amber-300">{t.partialAnalysis}</p>}
+            {data.locatedCategories !== undefined && <p className="text-xs text-slate-400">{t.located(data.locatedCategories)}</p>}
             {data.coverage?.core === 5 && <details className="mt-2 text-xs text-slate-300">
               <summary className="cursor-pointer">{t.weights}</summary>{t.weightDetail}
             </details>}
@@ -212,7 +214,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
         <section aria-labelledby="qa-findings-title" className="relative space-y-4">
           <h2 id="qa-findings-title" className="text-lg font-bold text-white">{t.qaFindingsTitle}</h2>
           {data.isCapped && data.capReason && <details className="rounded-xl border border-amber-800/60 p-3 text-sm text-amber-200">
-            <summary className="cursor-pointer">{t.scoringRule} · {t.weightedBase} {data.rawScore} → {t.finalScore} {data.overallCtrScore}</summary>
+            <summary className="cursor-pointer">{t.scoringRule} · {t.weightedBase} {data.rawScore} → {data.analysisCompletion === 'partial' ? t.provisional : t.finalScore} {data.overallCtrScore}</summary>
             <p className="mt-2">{data.capReason}</p>
             <p>{t.visualNames.titleMatch} {data.titleThumbnailAlignment}/100 · {t.overallLimit} {data.appliedCap}/100</p>
           </details>}
@@ -266,7 +268,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
         <div className="mt-4 space-y-4">
           <p className="text-sm text-slate-300">{t.legacyAssessmentDescription}</p>
           {Number.isFinite(data.overallCtrScore) ? <p className="text-sm text-slate-200">
-            {t.ctrPotential}: {data.overallCtrScore}/100 · {t.gradeLabel}: {data.ctrGrade}
+            {data.analysisCompletion === 'partial' ? t.provisional : t.ctrPotential}: {data.overallCtrScore}/100 {data.ctrGrade && data.analysisCompletion !== 'partial' && ' · '+data.ctrGrade}
           </p> : <p>{t.missingScores}</p>}
           {/* Direct Contradictions & Conflict Detections Card (If direct contradictions detected) */}
           {data.contradictions && data.contradictions.length > 0 && (
@@ -727,7 +729,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
                     </p>
                   </div>
 
-                  {/* Emotional Tone & Language */}
+                  {(data.structuredExtraction.emotionalTone || data.structuredExtraction.detectedLanguage?.titleLanguage) && <>
                   <div className="bg-slate-900/80 p-2.5 rounded-lg border border-slate-800 space-y-1">
                     <span className="text-[10px] font-mono text-slate-400 uppercase block">Emotional Tone & Language</span>
                     <p className="text-slate-200">
@@ -735,13 +737,13 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
                         ? '⚠️ Polar Emotional Conflict'
                         : `Tone: ${typeof data.structuredExtraction.emotionalTone === 'object' ? (data.structuredExtraction.emotionalTone?.titleTone || data.structuredExtraction.emotionalTone?.thumbnailTone || 'Neutral') : (data.structuredExtraction.emotionalTone || 'Neutral')} • Lang: ${data.structuredExtraction.detectedLanguage?.titleLanguage || 'English'}`}
                     </p>
-                  </div>
+                  </div></>}
                 </div>
               </div>
             )}
           </div>
 
-          {/* Summary Paragraph */}
+          {data.summary && <>
           <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-6 space-y-3">
             <h2 className="text-base font-bold text-white flex items-center space-x-2">
               <Lightbulb className="w-5 h-5 text-amber-400" />
@@ -752,7 +754,8 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
             </p>
           </div>
 
-          {/* Strengths & Weaknesses side by side */}
+          </>}
+          {data.engineVersion !== 6 && <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Strengths */}
             <div className="bg-slate-900/90 rounded-2xl border border-emerald-500/20 p-6 space-y-4">
@@ -869,6 +872,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
             )}
           </div>
 
+          </>}
           {/* A/B Test Alternative Suggestion (Presented as an Untested Hypothesis) */}
           {data.abTestDetails ? (
             <div className="bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900 rounded-2xl border border-amber-500/40 p-6 sm:p-8 space-y-6 shadow-2xl relative overflow-hidden">
@@ -1075,7 +1079,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
                 </div>
               </div>
             </div>
-          ) : (
+          ) : (data.suggestedABTestTitle || data.suggestedABTestThumbnailConcept) && (
             <div className="bg-gradient-to-r from-slate-900 via-slate-950 to-slate-900 rounded-2xl border border-amber-500/30 p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <h3 className="text-sm font-bold text-amber-300 flex items-center space-x-2">

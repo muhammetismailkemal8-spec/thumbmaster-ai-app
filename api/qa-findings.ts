@@ -1,3 +1,4 @@
+import { editRelation } from '../src/utils/design-revisions.js';
 import { reliableExtraction } from './_model-response.js';
 import { visualEvidenceLookup } from './_visual-assessments.js';
 import { mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
@@ -265,29 +266,25 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
       severity, checkType, confidence: candidate.confidence, description, evidence: mergedEvidence,
     });
   }
-  // Only one edit per target. Conflicting suggestions need review, not two checkboxes.
+  // Prefer stronger evidence, then provider order. Keep complementary edits.
   const reviews = (input.reviews ?? []).filter(r => r.intent !== 'experiment' && r.action && r.evidence && r.explanation && designCategories.has(r.category));
   const lookup = visualEvidenceLookup(input.structuredExtraction);
   const reviewTarget = (review: VisualAssessment) =>
     lookup(review.evidence!, review.category) ?? canonical(review.evidence!);
+  reviews.sort((a,b)=>Number(b.confidence==='high')-Number(a.confidence==='high'));
   for (const review of reviews) {
     const target = reviewTarget(review);
     const evidenceId = review.evidenceIds?.[0];
-    const sameTarget = (other: VisualAssessment) => evidenceId && other.evidenceIds?.length
-      ? other.evidenceIds[0] === evidenceId : reviewTarget(other) === target;
-    if (reviews.some(other => other !== review && sameTarget(other) && other.action !== review.action) ||
-        [...findings.values()].some(item => item.recommendedAction &&
-          canonical(item.recommendedAction) === canonical(review.action!) &&
-          (!evidenceId || !item.evidence[0]?.evidenceId || item.evidence[0].evidenceId === evidenceId)) ||
-        [...findings.values()].some(item => item.evidence.some(e =>
-          e.evidenceId && evidenceId ? e.evidenceId === evidenceId : canonical(e.value) === target))) continue;
+    if ([...findings.values()].some(item => item.evidence.some(e =>
+      (e.evidenceId && evidenceId ? e.evidenceId === evidenceId : canonical(e.value) === target) &&
+      (!item.recommendedAction || editRelation(item.recommendedAction,review.action!) !== 'compatible')))) continue;
     const category = review.category as QaCategory;
-    const fingerprint = createHash('sha256').update(JSON.stringify([category,target])).digest('hex');
+    const fingerprint = createHash('sha256').update(JSON.stringify([category,evidenceId ?? target,canonical(review.action!)])).digest('hex');
     const region = review.regions.find(r => evidenceId ? r.evidenceId === evidenceId :
       (lookup(r.evidence, review.category) ?? canonical(r.evidence)) === target);
     findings.set(fingerprint, {
       id: 'qa-' + fingerprint, fingerprint, category, ruleKey: qaRuleKey(category), confidence: 'medium',
-      severity: 'major', checkType: 'ai_assessment', description: review.explanation!, recommendedAction: review.action,
+      severity: 'major', checkType: 'ai_assessment', description: review.explanation!, recommendedAction: review.action, verification: review.verification,
       evidence: [{ source: 'thumbnail', provenance: 'ai_inferred', value: review.evidence!, ...(evidenceId && { evidenceId }), region }],
     });
   }
