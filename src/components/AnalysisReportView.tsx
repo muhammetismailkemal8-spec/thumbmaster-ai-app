@@ -58,10 +58,23 @@ function AnalysisOverviewBanner({ data, onGenerateConcept, ownerUserId }: Report
   const grouped = React.useMemo(() => groupFindings(data.qaFindings,true), [data.qaFindings]);
   const plan = React.useMemo(() => smartPlan(data.qaFindings,t), [data.qaFindings,t]);
   const strength = data.visualAssessments?.find(r => r.intent === 'strength' && r.evidence && r.explanation);
-  const topIssue = grouped.find(g => g.finding.severity === 'critical')?.finding ?? plan[0]?.finding ??
-    grouped.find(g => g.finding.severity === 'major')?.finding;
-  const firstEdit = plan.find(item => item.finding === topIssue) ?? plan[0];
-  const technical = plan.filter(item => item.finding.checkType === 'browser_image_measurement').length;
+  const design = plan.filter(item => item.finding.checkType !== 'browser_image_measurement');
+  const technical = plan.filter(item => item.finding.checkType === 'browser_image_measurement');
+  const topIssue = grouped.find(g => g.finding.severity === 'critical')?.finding ?? design[0]?.finding ??
+    grouped.find(g => g.finding.severity === 'major' && g.finding.checkType !== 'browser_image_measurement')?.finding;
+  const firstEdit = design.find(item => item.finding === topIssue);
+  // Surface an existing assessment, never turn a relatively low score into a defect.
+  const ratings = {attention:data.visualImpact, readability:data.readability,
+    visualFocus:data.clarity, titleMatch:data.titleThumbnailAlignment};
+  const observation = !topIssue && data.visualAssessments?.flatMap(row => {
+    const score = row.category === 'clutter' || row.category === 'emotionalImpact'
+      ? row.score : ratings[row.category];
+    if (!Number.isFinite(score) || !row.explanation || !row.evidence || row.partialEvidence ||
+        row.intent === 'strength' || !['evaluated','difficult'].includes(row.status)) return [];
+    return [{row,score}];
+  }).sort((a,b) => a.score - b.score)[0];
+  const experiment = !topIssue && data.visualAssessments?.find(row =>
+    row.intent === 'experiment' && row.action && row.evidence && row.explanation && !row.partialEvidence);
   const groups = qaStatusOrder.map(status => ({
     status, findings: grouped.filter(({finding}) => qaStatusBySeverity[finding.severity] === status),
   }));
@@ -203,11 +216,13 @@ function AnalysisOverviewBanner({ data, onGenerateConcept, ownerUserId }: Report
             {Boolean(data.defaultedScores?.length) && <p className="mt-2 text-xs text-amber-300">{t.partialScores}</p>}
           </div>
         </div>
-        {data.coverage && (topIssue || strength) && <div className="relative mt-5 space-y-2 border-t border-slate-700 pt-4 text-sm text-slate-200 [overflow-wrap:anywhere]">
+        {data.coverage && (topIssue || strength || observation || experiment || technical.length > 0) && <div className="relative mt-5 space-y-2 border-t border-slate-700 pt-4 text-sm text-slate-200 [overflow-wrap:anywhere]">
           {strength && <p><strong className="text-emerald-300">{t.strengthHeading}</strong> · {strength.evidence} — {strength.explanation}</p>}
           {topIssue && <p><strong className="text-amber-300">{t.needsWork}</strong> · {topIssue.description}</p>}
           {firstEdit && <p><strong className="text-sky-300">{t.changeFirst}</strong> · {firstEdit.action}</p>}
-          {technical > 0 && <p className="text-xs text-slate-400">{t.technicalCount(technical)}</p>}
+          {observation && <p><strong className="text-sky-300">{t.visualNames[observation.row.category]} · {observation.score}/100</strong> — {observation.row.explanation}</p>}
+          {experiment && <p><strong className="text-violet-300">{t.optionalTest}</strong> · {experiment.action}</p>}
+          {technical.length > 0 && <p className="text-xs text-slate-300"><strong>{t.exportCheck}</strong> · {technical[0].action}</p>}
         </div>}
       </div>
       <section ref={feed} tabIndex={-1} aria-label={t.previewFeedAction} className="my-8 scroll-mt-24 rounded-2xl focus-visible:outline-2 focus-visible:outline-sky-400">
@@ -236,7 +251,8 @@ function AnalysisOverviewBanner({ data, onGenerateConcept, ownerUserId }: Report
               <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {groups.map(({ status, findings }) => (
                   <div key={status} className={`flex justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${qaStatusColor[status]}`}>
-                    <dt>{t.qaSummary[status]}</dt>
+                    <dt>{status === 'info' && findings.length > 0 && findings.every(g => g.finding.checkType === 'browser_image_measurement')
+                      ? t.technicalNotes : t.qaSummary[status]}</dt>
                     <dd className="font-semibold">{findings.length}</dd>
                   </div>
                 ))}

@@ -1636,11 +1636,21 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       delete parsedData.overallAssessmentScore;
     }
     if (isProtectedQaPreview()) {
+      // Count only fixed decision labels. Never record the provider's prose.
+      const designDecisions = {strength:0, observe:0, improve:0, experiment:0, unspecified:0, missingAction:0};
+      for (const row of visualRows) {
+        const intent = row?.intent;
+        if (intent === 'strength' || intent === 'observe' || intent === 'improve' || intent === 'experiment') {
+          designDecisions[intent]++;
+          if ((intent === 'improve' || intent === 'experiment') &&
+              !(typeof row.action === 'string' && row.action.trim())) designDecisions.missingAction++;
+        } else designDecisions.unspecified++;
+      }
       const acceptedRegions = parsedData.visualAssessments.reduce(
         (total: number, review: { regions: unknown[] }) => total + review.regions.length, 0);
       console.info(JSON.stringify({
         operation: 'analyze-thumbnail', requestId, stage: 'analysis_validated',
-        completion: parsedData.analysisCompletion, notApplicable,
+        completion: parsedData.analysisCompletion, notApplicable, designDecisions,
         revisionSources: { visual, ...legacy.counts }, duplicate, conflict, repeated, inconsistentStrength,
         legacyRejected: legacy.counts.tips + legacy.counts.directives + legacy.counts.prioritized - legacy.rows.length,
         locatedCategories: parsedData.locatedCategories, finalRecommendations: planned + experiments,

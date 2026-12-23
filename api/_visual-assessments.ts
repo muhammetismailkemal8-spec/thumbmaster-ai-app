@@ -9,7 +9,8 @@ export const visualInstruction = `
 Observe the image before using metadata. In structuredExtraction list primary then secondary visibleObjects (distinct instances separately, short specific labels) and legible ocrText (exact lines). Their zero-based positions define IDs: o0 = first object, o1 = second, t0 = first text. Use bare IDs only (o0..o15, t0..t15) in reference fields, never labels, brackets or one-based numbers. Reference only existing slots. Reuse IDs across categories. Brackets belong only in action prose. Never infer image text from the title.
 Use only these keys in visualAssessments and visualRegions: ${VISUAL_KEYS.join(', ')}. Return one independent row for each of the six categories. Use evidenceIds: [] for insufficient, no_text or not_applicable. For each evaluation give unique evidenceIds (primary first), confidence and an explanation of the visible relationship (max ${limits.description} characters). Abstain when uncertain.
 attention: dominance and competing cues including arrows. readability: small-screen text, occlusion and separation, t IDs only, difficult or no_text if appropriate. visualFocus: foreground hierarchy and instant message. clutter: score organization and negative space, not object count (higher is cleaner). emotionalImpact: score narrative tension or surprise in context, no face required. titleMatch: distinguish full, partial, uncertain or contradictory support. No contradiction alone does not imply a perfect match. Supply independent scores for clutter and emotionalImpact when grounded. Never copy clarity or curiosity.
-Use intent strength for concrete successes. Only suggest an action for a visible issue (improve) or a distinct optional A/B alternative (experiment), with the purpose in explanation. In action refer to cited targets as [o0] or [t0] using the actual IDs. Use actionType and verification for edits: explain the problem and why it matters, specify a change to the primary evidence, expected effect and a way to check it at feed size. Compatible changes may share a target. Test numeric size changes only as experiments. Give strong designs optional alternatives only when useful. Never promise results.
+Make a decision for each category. Explain which specific cue helps or competes with the main message, where and why. A high score does not rule out a useful edit. Check the strongest competing cue at phone size. If a visible problem has a concrete solution choose improve. For a plausible tradeoff choose experiment and compare a single reversible change with the original. Name the expected benefit in explanation. For either decision write action using [o0] or [t0] for the actual primary evidence ID, specify actionType and give a visible pass condition in verification. Test numeric size changes only as experiments. Compatible changes may share a target.
+Choose strength to explain a successful choice to preserve, or observe for neutral evidence or abstention. For these decisions return empty action and verification strings. Never invent a problem or promise results. No export, file-size or pixel-dimension advice.
 Trace arrows from tail to tip and identify the actual target, distinguishing small logos from their host objects. Cover entire words in text boxes. Localize specific competing details, never invent a box for a global issue. Explain each category independently even for shared evidence. For no_text explain subject clarity without an OCR claim. At most ${limits.actions} edits.
 Optional visualRegions: at most ${limits.regions} total. Each must copy a row category and ONE of its evidenceIds as evidenceId. box_2d is [ymin,xmin,ymax,xmax] in 0–1000 on the full image. Omit uncertain boxes. No eye tracking or measured contrast claims.`;
 
@@ -23,10 +24,10 @@ export const visualSchema = {
     status: { ...str, enum: ['evaluated','no_text','difficult','not_applicable','insufficient'] },
     confidence: { ...str, enum: ['low','medium','high'] },
     evidenceIds: { type: Type.ARRAY, items: referenceSchema },
-    intent: { ...str, enum: ['strength','improve','experiment'] },
+    intent: { ...str, enum: ['strength','improve','experiment','observe'] },
     explanation: str, score: { type: Type.NUMBER },
     action: str, actionType: {...str, enum: [...actionTypes]}, verification: str,
-  }, required: ['category','status','confidence','evidenceIds'] },
+  }, required: ['category','status','confidence','evidenceIds','intent','explanation','action','verification'] },
 };
 
 // Keep region coordinates out of the repeated assessment object. Enforce the

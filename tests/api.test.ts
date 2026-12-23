@@ -2861,7 +2861,7 @@ test('protected QA branch works without Redis, counts retries and never applies 
   assert.equal(evidenceChecks.regionIssues.REGION_EVIDENCE_MISMATCH,2);
   assert.deepEqual([availableCoreScores, availableVisualAssessments, missingVisual.length, missingCore.length],[0,0,6,5]);
   assert.deepEqual([generatedRecommendations,visualEdits,optionalExperiments,rejectedRecommendations,scoringRuleCount],[0,0,0,0,0]);
-  assert.deepEqual(base, { revisionSources:{visual:0,tips:0,prioritized:0,directives:0}, conflict:0, duplicate:0, repeated:false, inconsistentStrength:false, legacyRejected:0,
+  assert.deepEqual(base, { designDecisions:{strength:0,observe:0,improve:0,experiment:0,unspecified:3,missingAction:0}, revisionSources:{visual:0,tips:0,prioritized:0,directives:0}, conflict:0, duplicate:0, repeated:false, inconsistentStrength:false, legacyRejected:0,
     locatedCategories:1,finalRecommendations:0,operation: 'analyze-thumbnail', stage: 'analysis_validated',
     receivedRegions: 16, assessmentCategories: ['attention','readability','clutter'],
     categoryChecks: {normalizedCategories: 2, missingAssessmentCategories:['visualFocus'],
@@ -3065,11 +3065,11 @@ function analysisTransport(t: TestContext, reply: (attempt: number) => Response)
     requests.push(JSON.parse(String(init?.body)));
     return reply(requests.length);
   });
-  async function submit(category?:string) {
+  async function submit(category?:string,videoTitle='7 AI Tools That Save You Hours') {
     const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
     const res = createResponse();
     await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '2001:db8:2::' + (++fixtureAddress).toString(16),
-      body: { category, videoTitle: '7 AI Tools That Save You Hours', videoTopic: 'Synthetic comparison',
+      body: { category, videoTitle, videoTopic: 'Synthetic comparison',
         imageBase64: 'data:image/png;base64,' + fixturePng } }, res);
     assert.doesNotMatch(logs.join(''), /PRIVATE_SIGNAL|local-mock-only|7 AI Tools|Synthetic comparison|iVBOR/);
     assert.doesNotMatch(JSON.stringify(res.body), /PRIVATE_SIGNAL|local-mock-only/);
@@ -3789,4 +3789,39 @@ test('V6.1 topic caps require a title quote and an independently extracted image
     assert.equal(body.data.overallAssessmentScore,grounded ? 35 : 93);
     assert.equal(body.data.qaFindings.some((f:any)=>f.category==='topic_mismatch'),grounded);
   }
+});
+
+test('a complete 91-point report without actions still explains the design before export checks', async t => {
+  const fixture=casinoFixture();
+  Object.assign(fixture,{visualImpact:88,readability:90,clarity:88,curiosity:90,titleThumbnailAlignment:95});
+  for(const review of fixture.visualAssessments) Object.assign(review,{intent:'observe',action:'',verification:''});
+  Object.assign(fixture.visualAssessments[3],{score:75,explanation:'The arrow and chips compete with the small symbol on the glasses.'});
+  Object.assign(fixture.visualAssessments[4],{score:92});
+  const {submit,requests}=analysisTransport(t,()=>candidate(JSON.stringify(fixture)));
+  const {data}=(await submit(undefined,'I Used AI to Cheat at a Casino')).body as any;
+  assert.equal(data.overallAssessmentScore,91);
+  assert.equal(data.qaFindings.length,0);
+  const {measureThumbnail}=await import('../src/utils/thumbnail-measurements.js');
+  const technical=await measureThumbnail(new Blob([Uint8Array.of(255,216,255)]),'source_image',
+    async()=>({width:1151,height:639,close(){}}));
+  const html=await renderAnalysisReport({...data,uploadedImage:'/example.jpg',qaFindings:technical.findings});
+  const banner=html.slice(0,html.indexOf('YouTube Homepage Feed Simulator'));
+  assert.match(banner,/Clutter Control.*75.*The arrow and chips compete/);
+  assert.match(banner,/Export check/);
+  assert.doesNotMatch(banner,/Change first|Needs attention/);
+  assert.match(html,/Technical notes/);
+  assert.equal(html.match(/type="checkbox"/g)?.length,1);
+  const item=requests[0].generationConfig.responseSchema.properties.visualAssessments.items;
+  for(const key of ['intent','explanation','action','verification']) assert.ok(item.required.includes(key),key);
+  assert.ok(item.properties.intent.enum.includes('observe'));
+});
+
+test('a supported experiment stays optional and visible ahead of technical checks',async t=>{
+  const fixture=casinoFixture();
+  Object.assign(fixture.visualAssessments[3],{intent:'observe',action:''});
+  const {body}=await analyzeModelReply(t,JSON.stringify(fixture));
+  const html=await renderAnalysisReport({...body.data,uploadedImage:'/example.jpg'});
+  const banner=html.slice(0,html.indexOf('YouTube Homepage Feed Simulator'));
+  assert.match(banner,/Optional test.*Test a tighter crop on spectator/);
+  assert.doesNotMatch(html,/type="checkbox"/);
 });
