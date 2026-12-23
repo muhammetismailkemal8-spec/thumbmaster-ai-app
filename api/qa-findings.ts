@@ -276,7 +276,7 @@ export function adaptLegacyQaFindings(input: LegacyQaInput): QaFinding[] {
     const target = reviewTarget(review);
     const evidenceId = review.evidenceIds?.[0];
     if ([...findings.values()].some(item => item.evidence.some(e =>
-      (e.evidenceId && evidenceId ? e.evidenceId === evidenceId : canonical(e.value) === target) &&
+      e.source === 'thumbnail' && (e.evidenceId && evidenceId ? e.evidenceId === evidenceId : canonical(e.value) === target) &&
       (!item.recommendedAction || editRelation(item.recommendedAction,review.action!) !== 'compatible')))) continue;
     const category = review.category as QaCategory;
     const fingerprint = createHash('sha256').update(JSON.stringify([category,evidenceId ?? target,canonical(review.action!)])).digest('hex');

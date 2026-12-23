@@ -4,18 +4,27 @@ import React, { useState } from 'react';
 import { Copy } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import type { AnalysisResult, QaFinding, RevisionProgress } from '../types';
-import { smartPlan, readRevisionProgress, saveRevisionProgress } from '../utils/qa-revisions';
+import { smartPlan, progressKey, readRevisionProgress, saveRevisionProgress } from '../utils/qa-revisions';
 
 export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan?: ReturnType<typeof smartPlan>; onRegion?: (f:QaFinding)=>void }> = ({ data, plan, onRegion }) => {
   const { t } = useLanguage();
   const items = plan ?? smartPlan(data.qaFindings,t);
   const strengths = data.visualAssessments?.filter(r => r.intent === 'strength' && r.evidence && r.explanation) ?? [];
   const legacy = data.engineVersion ? [] : legacyRevisions(data).rows;
-  const experiments = [...(data.visualAssessments ?? []).filter(r => r.intent === 'experiment'),
-    ...(data.extraExperiments ?? []), ...legacy].filter((r,i,list) => r.action && r.evidence && r.explanation &&
-      !items.some(item=>editRelation(item.action,r.action!)==='duplicate' ||
-      (item.finding.evidence[0]?.evidenceId === r.evidenceIds?.[0] && editRelation(item.action,r.action!)==='conflict')) &&
-      !list.slice(0,i).some(other=>other.action && editRelation(other.action,r.action!)==='duplicate'));
+  // Two instances can have the same label and the same instruction. IDs are
+  // scoped to this report. Only fall back to the label on older records.
+  const experiments: NonNullable<AnalysisResult['visualAssessments']> = [];
+  for (const row of [...(data.visualAssessments ?? []).filter(r => r.intent === 'experiment'),
+    ...(data.extraExperiments ?? []), ...legacy]) {
+    const {action, evidence} = row;
+    if (!action || !evidence || !row.explanation) continue;
+    const id = row.evidenceIds?.[0];
+    const overlaps = (other?: string, target?: string, label?: string) =>
+      other && (id && target ? id === target : evidence === label) && editRelation(other,action) !== 'compatible';
+    if (items.some(({finding}) => overlaps(finding.recommendedAction, finding.evidence[0]?.evidenceId, finding.evidence[0]?.value)) ||
+        experiments.some(r => overlaps(r.action,r.evidenceIds?.[0],r.evidence))) continue;
+    experiments.push(row);
+  }
   const section = (item: typeof items[number]) => item.finding.checkType === 'browser_image_measurement'
     ? t.technicalHeading : item.severity === 'critical' ? t.criticalFixes : t.improvementsHeading;
   const [progress, setProgress] = useState<RevisionProgress[]>(() => {
@@ -30,6 +39,18 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
   const completed = new Set(progress.filter(item => item.completed).map(item => item.findingId));
   const completedCount = items.filter(item => completed.has(item.findingId)).length;
 
+  React.useEffect(() => {
+    const id = data.id;
+    if (!id) return;
+    const refresh = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== progressKey(id)) return;
+      setProgress(readRevisionProgress(window.localStorage, id));
+      setCopyStatus('idle');
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [data.id]);
+
   const toggle = (findingId: string) => {
     const next = [...progress.filter(item => item.findingId !== findingId), {
       findingId,
@@ -39,6 +60,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
     setCopyStatus('idle');
     try {
       if (data.id) saveRevisionProgress(window.localStorage, data.id, next);
+      setStorageError(false);
     } catch {
       setStorageError(true);
     }
@@ -103,9 +125,6 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
               </li>
             ))}
           </ul>
-          {copyStatus !== 'idle' && (
-            <p role="status" className="text-xs text-slate-300">{copyStatus === 'copied' ? t.qaRevisionCopied : t.qaRevisionCopyFailed}</p>
-          )}
         </>
       )}
       {experiments.length > 0 && <div className="space-y-2 rounded-lg border border-slate-700 p-3 text-sm break-words">
@@ -115,6 +134,9 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
           <p className="text-xs text-slate-300">{r.evidence} · {r.explanation}</p>
           {r.verification && <p className="text-xs text-slate-300">{t.verifyEdit} · {r.verification}</p>}</div>)}
       </div>}
+          {copyStatus !== 'idle' && (
+            <p role="status" className="text-xs text-slate-300">{copyStatus === 'copied' ? t.qaRevisionCopied : t.qaRevisionCopyFailed}</p>
+          )}
     </section>
   );
 };

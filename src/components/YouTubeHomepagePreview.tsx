@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 interface YouTubeHomepagePreviewProps {
+  ownerUserId?: string | null;
   thumbnailUrl?: string | null;
   videoTitle?: string;
   channelName?: string;
@@ -301,41 +302,63 @@ const OFFICIAL_CATEGORIES = [
   'Fitness & Sports',
 ];
 
-export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
+const coverKey = 'thumbmaster_exact_user_covers_v6';
+
+function readCovers(key: string) {
+  if (typeof localStorage === 'undefined') return USER_EXACT_COVERS;
+  const stored = localStorage.getItem(key);
+  if (!stored) return USER_EXACT_COVERS;
+  const rows: unknown = JSON.parse(stored);
+  if (!Array.isArray(rows)) throw new Error('invalid_library');
+  const ids = new Set<string>();
+  return rows.filter((row): row is SurroundingVideo => {
+    if (!row || typeof row !== 'object' || !['id','title','channel','category','thumbnailUrl','avatarUrl','duration','views','timeAgo']
+      .every(field => typeof row[field] === 'string') || !row.id || ids.has(row.id)) return false;
+    ids.add(row.id);
+    return true;
+  });
+}
+
+export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = (props) => {
+  // Unowned libraries stay in the signed-out view, as with saved analyses.
+  const storageKey = props.ownerUserId === '' ? '' : props.ownerUserId ? coverKey + ':' + props.ownerUserId : coverKey;
+  return <Feed key={storageKey} {...props} storageKey={storageKey} />;
+};
+
+function Feed({
+  storageKey,
   thumbnailUrl,
   videoTitle,
   channelName = 'Your Channel',
-}) => {
+}: YouTubeHomepagePreviewProps & {storageKey: string}) {
   const { t } = useLanguage();
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [activeChip, setActiveChip] = useState<string>('Tech & Software');
   const [userSlotIndex, setUserSlotIndex] = useState<number>(1);
 
-  // Clear any old legacy cache on component mount to prevent stale/mock data from surfacing
-  const [videosList, setVideosList] = useState<SurroundingVideo[]>(() => {
-    try {
-      // Purge old keys
-      [
-        'thumbmaster_custom_covers',
-        'thumbmaster_custom_covers_v2',
-        'thumbmaster_user_covers_v3',
-        'thumbmaster_user_covers_v4',
-        'thumbmaster_user_covers_v5',
-      ].forEach((key) => localStorage.removeItem(key));
-
-      const stored = localStorage.getItem('thumbmaster_exact_user_covers_v6');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return USER_EXACT_COVERS;
-  });
+  function loadLibrary() {
+    if (!storageKey) return {videos:USER_EXACT_COVERS, dirty:false, readable:false};
+    try { return {videos:readCovers(storageKey), dirty:false, readable:true}; }
+    catch { return {videos:USER_EXACT_COVERS, dirty:false, readable:false}; }
+  }
+  const [library,setLibrary] = useState(loadLibrary);
+  useEffect(() => {
+    if (!storageKey) return;
+    const sync = (event: StorageEvent) => {
+      if (event.key !== storageKey && event.key !== null) return;
+      const current = loadLibrary();
+      setLibrary(current);
+      setSaveError(!current.readable);
+    };
+    window.addEventListener('storage',sync);
+    return () => window.removeEventListener('storage',sync);
+  },[storageKey]);
+  const videosList = library.videos;
+  const [saveError,setSaveError] = useState(!library.readable);
+  function setVideosList(change: (videos: SurroundingVideo[]) => SurroundingVideo[]) {
+    setLibrary(prev => ({...prev, videos:change(prev.videos), dirty:true}));
+  }
 
   // Modal & Edit State
   const manageTrigger = useRef<HTMLButtonElement>(null);
@@ -358,12 +381,13 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
   }, [isManageModalOpen]);
 
   useEffect(() => {
+    if (!storageKey || !library.dirty || !library.readable) return;
     try {
-      localStorage.setItem('thumbmaster_exact_user_covers_v6', JSON.stringify(videosList));
-    } catch (e) {
-      console.warn('Could not save covers to storage', e);
-    }
-  }, [videosList]);
+      if (videosList === USER_EXACT_COVERS) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, JSON.stringify(videosList));
+      setSaveError(false);
+    } catch { setSaveError(true); }
+  }, [library, videosList, storageKey]);
 
   const displayTitle = videoTitle && videoTitle.trim() ? videoTitle : 'Your Video Title';
   const effectiveThumbnail =
@@ -444,7 +468,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
   // Add cover from URL
   const handleAddFromUrl = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customImageUrlInput.trim()) return;
+    if (!/^https?:\/\//i.test(customImageUrlInput.trim())) return;
 
     const newVideo: SurroundingVideo = {
       id: `custom-url-${Date.now()}`,
@@ -467,8 +491,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
   };
 
   const handleResetToDefaults = () => {
-    setVideosList(USER_EXACT_COVERS);
-    localStorage.removeItem('thumbmaster_exact_user_covers_v6');
+    setLibrary({videos:USER_EXACT_COVERS, dirty:true, readable:Boolean(storageKey)});
   };
 
   const handleDeleteVideo = (id: string) => {
@@ -477,6 +500,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
   return (
     <section className="max-w-6xl mx-auto px-4 space-y-5 text-slate-100">
+      {saveError && <p role="status" className="text-sm text-amber-300">{t.coverSaveError}</p>}
       {/* Hidden File Inputs */}
       <input
         ref={fileInputRef}
@@ -517,7 +541,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
             {/* Custom Cover Uploader Button */}
             <button
               type="button"
-              ref={manageTrigger} aria-haspopup="dialog" onClick={() => setIsManageModalOpen(true)}
+              ref={manageTrigger} aria-haspopup="dialog" onClick={() => { setSelectedUploadCategory(activeChip === "All" ? "Tech & Software" : activeChip); setIsManageModalOpen(true); }}
               className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-md hover:from-rose-500 hover:to-amber-500 transition-all cursor-pointer"
               title="Manage or upload custom thumbnail covers"
             >
@@ -586,7 +610,8 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
             {/* Shuffle Slot Position */}
             <button
               type="button"
-              onClick={() => setUserSlotIndex((prev) => (prev + 1) % 4)}
+              disabled={!filteredVideos.length}
+              onClick={() => setUserSlotIndex((clampedIndex + 1) % Math.min(4,filteredVideos.length+1))}
               className="flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-950 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 transition-colors"
               aria-label="Shuffle your thumbnail position in the feed"
               title="Shuffle your thumbnail position in the feed"
@@ -738,31 +763,9 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
         {/* Video Cards Grid */}
         <div className="p-4 sm:p-6 lg:p-8">
-          {displaySurroundingVideos.length === 0 ? (
-            <div className="py-16 text-center space-y-3 bg-slate-900/40 rounded-2xl border border-dashed border-slate-800 p-8">
-              <ImageIcon className="w-10 h-10 text-slate-600 mx-auto" />
-              <h3 className="text-sm font-semibold text-white">No covers found in this category</h3>
-              <p className="text-xs text-slate-400 max-w-md mx-auto">
-                Currently featuring <strong>Tech & Software (10 covers)</strong> and <strong>Entertainment & Comedy (10 covers)</strong>.
-              </p>
-              <div className="pt-2 flex justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveChip('Tech & Software')}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
-                >
-                  Tech & Software (10)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveChip('Entertainment & Comedy')}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
-                >
-                  Entertainment & Comedy (10)
-                </button>
-              </div>
-            </div>
-          ) : (
+          {!displaySurroundingVideos.length && (
+            <p role="status" className="mb-4 text-sm">{t.noComparisonCovers}</p>
+          )}
             <div
               className={`grid gap-x-4 gap-y-7 transition-all ${
                 device === 'mobile'
@@ -849,6 +852,9 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                         {/* Thumbnail Image Container */}
                         <div className="relative aspect-video rounded-xl overflow-hidden shadow-md bg-slate-900 border border-slate-700/40 select-none">
                           <img
+                            referrerPolicy="no-referrer"
+                            onError={event => { event.currentTarget.alt = t.unavailableCover; }}
+                            onLoad={event => { event.currentTarget.alt = video.title; }}
                             src={video.thumbnailUrl}
                             alt={video.title}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -934,7 +940,6 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                 return cards;
               })()}
             </div>
-          )}
         </div>
 
         {/* Informational Guidance Footer */}
@@ -968,14 +973,14 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
       {/* Modal: Manage & Upload Custom Covers */}
       {isManageModalOpen && (
-        <dialog ref={manager} aria-labelledby="cover-title" onCancel={() => setIsManageModalOpen(false)}
+        <dialog ref={manager} aria-labelledby="cover-heading" onCancel={() => setIsManageModalOpen(false)}
           className="m-auto w-full max-w-3xl bg-transparent text-slate-100 backdrop:bg-black/80 p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
             {/* Modal Header */}
             <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Upload className="w-5 h-5 text-rose-500" />
-                <h3 id="cover-title" className="font-bold text-lg text-white">Manage Covers & Add New Cover</h3>
+                <h3 id="cover-heading" className="font-bold text-lg text-white">Manage Covers & Add New Cover</h3>
               </div>
               <button
                 type="button"
@@ -995,7 +1000,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                   <span>Add New Cover Image</span>
                 </h4>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 [&>*]:min-w-0">
                   <div>
                     <label htmlFor="cover-category" className="block text-xs font-medium text-slate-400 mb-1">Category:</label>
                     <select
@@ -1047,9 +1052,9 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
 
                   <label htmlFor="cover-url" className="text-xs text-slate-400">or Image URL:</label>
 
-                  <form onSubmit={handleAddFromUrl} className="flex-1 flex min-w-[200px] gap-2">
+                  <form onSubmit={handleAddFromUrl} className="flex-1 flex min-w-[min(200px,100%)] gap-2">
                     <input
-                      type="url" id="cover-url"
+                      type="url" pattern="https?://.+" required id="cover-url"
                       placeholder="https://... image link"
                       value={customImageUrlInput}
                       onChange={(e) => setCustomImageUrlInput(e.target.value)}
@@ -1086,7 +1091,10 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
                       className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex items-center space-x-3 group relative"
                     >
                       <img
-                        src={video.thumbnailUrl}
+                            referrerPolicy="no-referrer"
+                            onError={event => { event.currentTarget.alt = t.unavailableCover; }}
+                            onLoad={event => { event.currentTarget.alt = video.title; }}
+                            src={video.thumbnailUrl}
                         alt={video.title}
                         className="w-16 h-10 object-cover rounded-lg shrink-0 bg-slate-900"
                       />
@@ -1115,7 +1123,7 @@ export const YouTubeHomepagePreview: React.FC<YouTubeHomepagePreviewProps> = ({
             {/* Modal Footer */}
             <div className="px-6 py-4 border-t border-slate-800 bg-slate-950 flex items-center justify-between">
               <span className="text-xs text-slate-400">
-                Covers are saved locally and previewed live in the feed.
+                {saveError ? t.coverSaveError : t.coverSaved}
               </span>
               <button
                 type="button"

@@ -13,10 +13,19 @@ export function readAudits(raw: string | null): { audits: SavedAudit[]; skipped:
   const audits = records.filter(item => {
     if (!object(item) || typeof item.id !== 'string' || !item.id.trim() || ids.has(item.id) ||
         typeof item.videoTitle !== 'string' || (item.videoTopic != null && typeof item.videoTopic !== 'string') ||
-        (item.timestamp != null && !Number.isFinite(new Date(item.timestamp).getTime())) ||
+        (item.timestamp != null && ((typeof item.timestamp !== 'string' && typeof item.timestamp !== 'number') ||
+          !Number.isFinite(new Date(item.timestamp).getTime()))) ||
         (item.thumbnailUrl != null && typeof item.thumbnailUrl !== 'string') ||
         (item.ownerUserId != null && (typeof item.ownerUserId !== 'string' || !item.ownerUserId.trim())) ||
         !(item.analysis ? object(item.analysis) : object(item.concept))) return false;
+    // Older records may keep input data only on the surrounding audit.
+    const report = item.analysis || item.concept;
+    report.id = item.id;
+    if (typeof report.videoTitle !== 'string' || !report.videoTitle.trim()) report.videoTitle = item.videoTitle;
+    if (typeof report.videoTopic !== 'string' || !report.videoTopic.trim()) report.videoTopic = item.videoTopic;
+    if (item.analysis && (!report.uploadedImage || typeof report.uploadedImage !== 'string')) {
+      report.uploadedImage = item.thumbnailUrl;
+    }
     ids.add(item.id);
     return true;
   });

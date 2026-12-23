@@ -1,5 +1,4 @@
 import { groupFindings } from './qa-grouping.js';
-import { VISUAL_LIMITS } from '../types.js';
 import type { englishTranslations } from '../i18n/translations.js';
 import { qaValuesDiffer } from './qa-values.js';
 import type { QaFinding, RevisionProgress } from '../types.js';
@@ -53,7 +52,7 @@ export function getQaRevisionItems(findings: readonly QaFinding[] | undefined): 
     .sort((a, b) => Number(b.severity === 'critical') - Number(a.severity === 'critical'));
 }
 
-function progressKey(analysisId: string) {
+export function progressKey(analysisId: string) {
   return `thumbmaster_revision_progress:${analysisId}`;
 }
 
@@ -100,5 +99,5 @@ export function smartPlan(findings: QaFinding[] = [], t: typeof englishTranslati
     const priority = comparison ? (finding.severity === 'critical' ? 1 : 2) : measured ? 6 : 3 + Math.min(index,2);
     return [{id: 'revision-' + finding.id, findingId: finding.id, severity:finding.severity,
       priority, action, finding, comparison}];
-  }).sort((a,b) => a.priority-b.priority).slice(0,VISUAL_LIMITS.actions);
+  }).sort((a,b) => a.priority-b.priority);
 }

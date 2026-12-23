@@ -97,6 +97,14 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
   const [videoContext, setVideoContext] = useState('');
   const [category, setCategory] = useState(t.catTech);
   const [targetAudience, setTargetAudience] = useState('General YouTube Audience');
+  // These match the server's UTF-16 limits. Keep the full draft editable when
+  // a paste exceeds the limit instead of analyzing a silently shortened title.
+  const tooLong = [
+    { id: 'video-title', label: t.field1Label, value: videoTitle, limit: 300 },
+    { id: 'video-topic', label: t.field2Label, value: videoTopic, limit: 2000 },
+    { id: 'video-context', label: 'Video context', value: videoContext, limit: 4000 },
+    { id: 'target-audience', label: t.audienceLabel, value: targetAudience, limit: 200 },
+  ].find(field => field.value.trim().length > field.limit);
   const [preparedImage, setPreparedImage] = useState<Awaited<ReturnType<typeof prepareImageForUpload>>>();
   const thumbnailImage = preparedImage?.dataUrl ?? null;
   const uploadVersion = useRef(0);
@@ -108,6 +116,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const processImageFile = async (file: File) => {
+    if (isLoading) return;
     const version = ++uploadVersion.current;
     setPreparedImage(undefined);
     setUploadError('');
@@ -160,6 +169,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading || processing || tooLong) return;
     if (!videoTitle.trim() || !videoTopic.trim()) {
       alert(t.alertFillFields);
       return;
@@ -206,6 +216,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
               <button
                 key={idx}
                 type="button"
+                disabled={isLoading}
                 onClick={() => applyPreset(p)}
                 className="text-[11px] px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors border border-slate-700 cursor-pointer"
               >
@@ -224,7 +235,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
             <label htmlFor="video-title" className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
               {t.field1Label} <span className="text-rose-400">*</span>
             </label>
-            <input id="video-title"
+            <input id="video-title" disabled={isLoading}
               type="text"
               value={videoTitle}
               onChange={(e) => setVideoTitle(e.target.value)}
@@ -239,7 +250,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
             <label htmlFor="video-topic" className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
               {t.field2Label} <span className="text-rose-400">*</span>
             </label>
-            <textarea id="video-topic"
+            <textarea id="video-topic" disabled={isLoading}
               value={videoTopic}
               onChange={(e) => setVideoTopic(e.target.value)}
               rows={3}
@@ -254,7 +265,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
             <label htmlFor="video-context" className="block text-xs font-semibold text-slate-200 uppercase tracking-wider">
               Video context (optional)
             </label>
-            <textarea id="video-context"
+            <textarea id="video-context" disabled={isLoading}
               value={videoContext}
               onChange={(e) => setVideoContext(e.target.value)}
               rows={2}
@@ -269,7 +280,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
           {/* Category */}
           <div className="space-y-2">
             <label htmlFor="video-category" className="block text-xs font-semibold text-slate-300">{t.categoryLabel}</label>
-            <select id="video-category"
+            <select id="video-category" disabled={isLoading}
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-rose-500"
@@ -288,7 +299,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
           {/* Target Audience */}
           <div className="space-y-2">
             <label htmlFor="target-audience" className="block text-xs font-semibold text-slate-300">{t.audienceLabel}</label>
-            <input id="target-audience"
+            <input id="target-audience" disabled={isLoading}
               type="text"
               value={targetAudience}
               onChange={(e) => setTargetAudience(e.target.value)}
@@ -308,7 +319,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
               <img src={thumbnailImage} alt="Uploaded thumbnail" className="w-full h-full object-contain" />
               <button
                 type="button"
-                id="remove-image" ref={removeButton} aria-label={t.removeUploadedThumbnail}
+                id="remove-image" disabled={isLoading} ref={removeButton} aria-label={t.removeUploadedThumbnail}
                 onClick={() => { ++uploadVersion.current; setPreparedImage(undefined); requestAnimationFrame(() => uploadButton.current?.focus()); }}
                 className="absolute top-3 right-3 p-1.5 rounded-full bg-slate-900/80 text-white hover:bg-rose-600 transition-colors cursor-pointer"
               >
@@ -325,7 +336,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
               className="border-2 border-dashed border-slate-700 hover:border-rose-500 rounded-xl text-center transition-colors bg-slate-950/50"
             >
               <input
-                type="file" id="thumbnail-file"
+                type="file" id="thumbnail-file" disabled={isLoading}
                 ref={fileInputRef}
                 onChange={handleImageUpload}
                 accept="image/*"
@@ -364,11 +375,16 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
           )}
         </div>
 
+        {tooLong && (
+          <p role="alert" className="text-sm text-rose-300">
+            <a href={`#${tooLong.id}`} className="underline">{tooLong.label}</a> exceeds the limit of {tooLong.limit} characters.
+          </p>
+        )}
         <button
           type="submit"
-          disabled={isLoading || processing}
+          disabled={isLoading || processing || Boolean(tooLong)}
           className={`w-full py-4 rounded-xl font-bold text-sm text-white flex items-center justify-center space-x-2 transition-all shadow-lg ${
-            isLoading
+            isLoading || processing || tooLong
               ? 'bg-slate-800 cursor-not-allowed text-slate-400'
               : 'bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 hover:from-rose-500 hover:to-amber-400 shadow-rose-950/40 cursor-pointer active:scale-[0.99]'
           }`}

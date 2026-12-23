@@ -258,3 +258,90 @@ test('V6 typed actions support design experiments and removal without performanc
     assert.equal(Boolean(r.action),accepted,action);
   }
 });
+
+test('legacy boxes must belong to the assessment even if another object actually exists',()=>{
+  const [review] = readVisualAssessments([{...row,category:'clutter',score:67}],
+    {visibleObjects:['lamp','book']}, ['book','the lamp'].map(evidence=>({
+      category:'clutter',evidence,box_2d:[200,350,720,815],
+    })));
+  assert.equal(review.score,67);
+  assert.deepEqual(review.regions.map(box=>box.evidence),['the lamp']);
+});
+
+test('numeric scale experiments survive while ungrounded and performance promises stay out',()=>{
+  const actions = [
+    'Test enlarging [o0] by 10%.',
+    'Reposition [o0] for better contrast in the mobile view.',
+    'Emphasize [o0] against the wall.',
+    'Desaturate the reflections around [o0].',
+    'Improve separation between [o0] and the wall.',
+  ];
+  const result = [...actions,'Test enlarging [o0] for 50% more views.', 'Improve [o0].','Improve [o2] contrast.'].map(action=>
+    readVisualAssessments([{...row,evidenceIds:['o0'],action,explanation:'Glare masks the outline.'}],extraction)[0].action);
+  assert.deepEqual(result,[...actions.map(a=>a.replace('[o0]','lamp')),undefined,undefined,undefined]);
+});
+
+test('same target opposite positions and removal fail closed, compatible changes stay separate',()=>{
+  for (const [first,second,expected] of [
+    ['Reposition [o0] to the left.','Move [o0] right.',1],
+    ['Remove [o0] on the left.','Emphasize [o0] with a halo.',1],
+    ['Move [o0] down.','Shift [o0] up.',1],
+    ['Move [o0] to the left.','Shift [o0] to the left.',1],
+    ['Desaturate [o0].','Move [o0] up.',2],
+  ] as const) {
+    const reviews=readVisualAssessments([first,second].map((action,i)=>({...row,category:i?'visualFocus':'attention',
+      evidenceIds:['o0'],action,actionType:action.startsWith('Remove')?'remove':undefined,explanation:'The lamp hides the text.'})),extraction);
+    assert.ok(reviews.every(r=>r.action));
+    const edits=smartPlan(getAnalyzeQaFindings({hasImage:true,reviews})!,englishTranslations);
+    assert.equal(edits.length,expected,first);
+  }
+});
+
+test('checklist keeps the technical fix even when the maximum design edits were supplied',async()=>{
+  const visibleObjects=Array.from({length:10},(_,i)=>'lamp '+i);
+  const reviews=visibleObjects.flatMap((_,i)=>readVisualAssessments([{...row,evidenceIds:['o'+i],
+    action:'Dim [o'+i+'] behind the label.',explanation:'Glare obscures letters.'}],{visibleObjects}));
+  const findings=getAnalyzeQaFindings({hasImage:true,reviews})!;
+  assert.equal(findings.length,10);
+  const edits=smartPlan([...findings,...await measure(960,540,'source_image')],englishTranslations);
+  assert.equal(edits.length,11);
+  assert.equal(edits.at(-1)?.finding.category,'image_dimensions');
+});
+
+test('experiment deduplication uses object identity, including identical labels on different objects',async()=>{
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { LanguageProvider } = await import('../src/context/LanguageContext.js');
+  const { ThumbnailRevisionPlanSection } = await import('../src/components/ThumbnailRevisionPlanSection.js');
+  const reviews=readVisualAssessments(['o0','o1','o0'].map((id,i)=>({...row,category:['attention','clutter','visualFocus'][i],
+    evidenceIds:[id],intent:'experiment',action:'Test dimming ['+id+'].',explanation:['Left glare','Right glare','Repeated glare'][i]})),
+    {visibleObjects:['lamp','lamp']});
+  const html=renderToStaticMarkup(createElement(LanguageProvider,{children:createElement(ThumbnailRevisionPlanSection,
+    {data:{visualAssessments:reviews} as import('../src/types.js').AnalysisResult})}));
+  assert.match(html,/Left glare/);
+  assert.match(html,/Right glare/);
+  assert.doesNotMatch(html,/Repeated glare/);
+});
+
+test('a title value alone does not suppress an independent design edit to a visible object',()=>{
+  const fixture = {visibleObjects:['Nike'],ocrText:['Adidas']};
+  const reviews = readVisualAssessments([{...row,evidenceIds:['o0'],explanation:'The logo touches the border.',
+    action:'Reposition [o0] away from the border.'}],fixture);
+  const findings = getAnalyzeQaFindings({hasImage:true,reviews,structuredExtraction:fixture,contradictions:[
+    {type:'brand_conflict',titleValue:'Nike',thumbnailValue:'Adidas',description:'The text differs.',
+      severity:'critical',confidence:'high'},
+  ]})!;
+  assert.deepEqual(smartPlan(findings,englishTranslations).map(item=>item.finding.category),['brand_conflict','attention']);
+});
+
+test('experiment classification uses instruction text, never the resolved OCR label',()=>{
+  for (const [action,intent] of [
+    ['[t0] boyutunu %10 büyütmeyi dene.','experiment'],
+    ['Dene: [t0] için %10 büyütme.','experiment'],
+    ['[t0] needs a darker outline.','improve'],
+  ] as const) {
+    const [review]=readVisualAssessments([{...row,category:'readability',evidenceIds:['t0'],action,
+      explanation:'Thin strokes merge with the wall.'}],{ocrText:['TEST']});
+    assert.equal(review.intent,intent,action);
+  }
+});

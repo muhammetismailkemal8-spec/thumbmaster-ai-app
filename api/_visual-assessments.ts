@@ -1,4 +1,4 @@
-import { actionable, actionTypes } from '../src/utils/design-revisions.js';
+import { actionable, actionTypes, isExperiment } from '../src/utils/design-revisions.js';
 import { evidenceIndex, evidenceDiagnostics, referenceSlots, resolveReferences } from './_visual-evidence.js';
 import { reliableExtraction } from './_model-response.js';
 import { Type } from '@google/genai';
@@ -11,7 +11,7 @@ Use only these keys in visualAssessments and visualRegions: ${VISUAL_KEYS.join('
 attention: dominance and competing cues including arrows. readability: small-screen text, occlusion and separation, t IDs only, difficult or no_text if appropriate. visualFocus: foreground hierarchy and instant message. clutter: score organization and negative space, not object count (higher is cleaner). emotionalImpact: score narrative tension or surprise in context, no face required. titleMatch: distinguish full, partial, uncertain or contradictory support. No contradiction alone does not imply a perfect match. Supply independent scores for clutter and emotionalImpact when grounded. Never copy clarity or curiosity.
 Use intent strength for concrete successes. Only suggest an action for a visible issue (improve) or a distinct optional A/B alternative (experiment), with the purpose in explanation. In action refer to cited targets as [o0] or [t0] using the actual IDs. Use actionType and verification for edits: explain the problem and why it matters, specify a change to the primary evidence, expected effect and a way to check it at feed size. Compatible changes may share a target. Test numeric size changes only as experiments. Give strong designs optional alternatives only when useful. Never promise results.
 Trace arrows from tail to tip and identify the actual target, distinguishing small logos from their host objects. Cover entire words in text boxes. Localize specific competing details, never invent a box for a global issue. Explain each category independently even for shared evidence. For no_text explain subject clarity without an OCR claim. At most ${limits.actions} edits.
-Optional visualRegions: at most ${limits.regions} total. Each must copy a row category and ONE of its evidenceIds as evidenceId. box_2d is [ymin,xmin,ymax,xmax] in 0–1000 on the full JPEG. Omit uncertain boxes. No eye tracking or measured contrast claims.`;
+Optional visualRegions: at most ${limits.regions} total. Each must copy a row category and ONE of its evidenceIds as evidenceId. box_2d is [ymin,xmin,ymax,xmax] in 0–1000 on the full image. Omit uncertain boxes. No eye tracking or measured contrast claims.`;
 
 const str = { type: Type.STRING };
 const referenceSchema = { ...str, enum: referenceSlots };
@@ -203,14 +203,14 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
       const action = ambiguous && !(refs && row.action.includes('[')) ? undefined :
         supportedAction(row.action, evidence, refs?.items, row.intent, row.actionType);
       if (action) {
-        result.action = action;
+        result.action = action.text;
         if (actionTypes.includes(row.actionType)) result.actionType = row.actionType;
         if (valid(row.verification, limits.description) &&
             !/\b(ctr|views|guarantee\w*|subscribers)\b|garanti|izlenme/i.test(row.verification)) {
           const verification = refs ? resolveProse(row.verification, refs.items) : row.verification;
           if (valid(verification, limits.description)) result.verification = verification;
         }
-        result.intent = row.intent === 'experiment' || /^\s*(test|try|experiment)\b/i.test(action) ? 'experiment' : 'improve';
+        result.intent = action.experiment ? 'experiment' : 'improve';
       }
     }
     const seen = new Set<string>();
@@ -221,7 +221,7 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
       const item = ref?.items[0];
       const label = ref ? item?.label : box?.evidence;
       const key = valid(label, limits.evidence) && lookup(label, category);
-      const problem = ref?.error ?? (!key ? 'REGION_EVIDENCE_MISMATCH' :
+      const problem = ref?.error ?? (!key || (!ref && key !== lookup(evidence, category)) ? 'REGION_EVIDENCE_MISMATCH' :
         !ref && [...index.entries.values()].filter(v => lookup(v.label, category) === key).length > 1
           ? 'AMBIGUOUS_EVIDENCE' : undefined);
       if (problem) {
@@ -248,7 +248,7 @@ export function readVisualAssessments(rows: unknown, extraction: any, regions?: 
 
 // Render only references from this assessment. Never substitute arbitrary labels
 // from another category or re-interpret brackets in the extracted label itself.
-function resolveProse(raw: string, refs: VisualEvidence[]) {
+export function resolveProse(raw: string, refs: VisualEvidence[]) {
   let invalid = false;
   const text = raw.replace(/\[([^\]]*)\]/g, (_, id: string) => {
     const ref = refs.find(item => item.id === id.toLowerCase().trim());
@@ -274,7 +274,8 @@ function supportedAction(raw: string, evidence: string, refs?: VisualEvidence[],
     template = raw.slice(0,start) + ' ' + raw.slice(start + evidence.length);
   }
   if (type !== undefined && (!actionTypes.includes(type) || type === 'preserve')) return;
-  if (!actionable(template, intent === 'experiment' || /^\s*(test|try|experiment|dene)\b/i.test(raw), type)) return;
+  const experiment = intent === 'experiment' || isExperiment(template);
+  if (!actionable(template, experiment, type)) return;
   const action = refs ? resolveProse(raw,refs) : raw;
-  return action && action.length <= limits.description ? action : undefined;
+  return action && action.length <= limits.description ? {text:action, experiment} : undefined;
 }

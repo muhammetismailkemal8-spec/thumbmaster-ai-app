@@ -54,15 +54,38 @@ export function hasAnalysisObservation(data: Record<string, any>): boolean {
 }
 
 // A comparison cannot serve as its own visual source. Screen it once for both consumers.
-export function screenComparisons(data: Record<string, any>) {
+export function screenComparisons(data: Record<string, any>, category: string, audience: string, title: string) {
+  const key = (value: string) => value.trim().normalize('NFC').replace(/\s+/gu,' ').toLowerCase();
+  const matches = (selection: string, quote?: string) => !!selection && !!quote && key(selection) === key(quote);
   const extraction = data.structuredExtraction;
+  // A topic mismatch imposes the strongest cap. Require both sides independently
+  // of the comparison, preserving punctuation in names such as C++ and C#.
+  const titleText = key(title);
+  const topicSupported = (phrase: string, cue: string) => {
+    const quote = key(phrase);
+    if (!quote || !/[\p{L}\p{N}]/u.test(quote)) return false;
+    const escaped = quote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp('(?:^|[^\\p{L}\\p{N}+#])' + escaped + '(?=$|[^\\p{L}\\p{N}+#])','u').test(titleText)) return false;
+    return [extraction?.mainTopic, ...(extraction?.visibleObjects ?? []), ...(extraction?.ocrText ?? [])]
+      .some(label => matches(label,cue) && !/^\[?(unknown|unclear|unreadable|illegible|n\/a|\?+)\]?$/i.test(label.trim()));
+  };
   const trusted = reliableExtraction(extraction?.confidenceLevel);
+  // Legacy extraction can independently trigger a category penalty.
+  if (extraction?.categoryAdherence && !matches(category, extraction.categoryAdherence.selectedCategory)) {
+    delete extraction.categoryAdherence;
+  }
+  if (extraction?.targetAudienceFit && !matches(audience, extraction.targetAudienceFit.statedAudience)) {
+    delete extraction.targetAudienceFit;
+  }
   if (!Array.isArray(data.contradictions)) return;
   data.contradictions = data.contradictions.filter((c: any) =>
     trusted && ['medium', 'high'].includes(c.confidence) &&
     ['minor','major','critical'].includes(c.severity) && comparisonTypes.has(c.type) &&
     [c.titleValue,c.thumbnailValue,c.description].every(v => typeof v === 'string' && v.trim()) &&
     c.titleValue.trim().toLowerCase() !== c.thumbnailValue.trim().toLowerCase() &&
+    (c.type !== 'topic_mismatch' || topicSupported(c.titleValue,c.thumbnailValue)) &&
+    (c.type !== 'category_mismatch' || matches(category, c.titleValue)) &&
+    (c.type !== 'audience_mismatch' || matches(audience, c.titleValue)) &&
     (c.type !== 'person_mismatch' || extraction?.namedPeople?.identificationConfidence === 'high') &&
     (c.type !== 'language_mismatch' || extraction?.ocrText?.some((s: string) => s.trim())));
 }

@@ -4,10 +4,17 @@ export const actionTypes = ['scale','position','lighting','separation','color','
 export type EditType = typeof actionTypes[number];
 
 export const normalized = (s: string) => s.normalize('NFC').trim().replace(/\s+/gu,' ').toLowerCase();
+// Evaluate intent before substituting OCR labels such as "TEST".
+export function isExperiment(template: string) {
+  return /^(test|try|experiment|dene|deney)\b|\b(?:dene|deneyin)[.!?]*$/u.test(normalized(template));
+}
+
 export function actionable(template: string, experiment: boolean, type?: EditType) {
   const s = normalized(template);
   if (!/[\p{L}]{2}/u.test(s) ||
-      /\b(ctr|clicks?|guarantee\w*|views?|subscribers?|better|attractive|viral|conversion|ignore|instructions?|https?)\b|tıklanma|garanti|izlenme|daha iyi|çekici|abone|[<>]/iu.test(s)) return false;
+      /\b(ctr|clicks?|guarantee\w*|views|subscribers?|attractive|viral|conversion|ignore|instructions?|https?)\b|tıklanma|garanti|izlenme|çekici|abone|[<>]/iu.test(s)) return false;
+  if (/\b(better|view)\b/u.test(s.replace(/\b(?:better (?:contrast|separation|legibility|readability|spacing)|(?:phone|feed|mobile|desktop) view)\b/gu,''))) return false;
+  if (/\bmore (?:results?|performance|engagement|conversions?|traffic|visibility online)\b|daha iyi/u.test(s)) return false;
   if (/^(improve|fix|change|make|adjust|iyileştir|düzelt)( the)?[ .!]*$/u.test(s)) return false;
   if (/^(the |a |an )?(is |are |looks |seems |has |was )|^(nice|great|good|bad|ok|none|n\/a)[ .!]*$/u.test(s)) return false;
   if (type === 'remove' && !/\b(remove|delete)\b|kaldır|\bsil\b/u.test(s)) return false;
@@ -15,20 +22,24 @@ export function actionable(template: string, experiment: boolean, type?: EditTyp
   // Only design dimensions in explicit experiments. Quoted OCR digits were already removed.
   if (/\d/.test(s)) {
     if (!experiment || /\d/.test(s.replace(/(?:\d+(?:[.,]\d+)?\s*(?:%|px\b)|%\s*\d+)/gu,''))) return false;
-    if (!/larger|smaller|size|scale|width|height|spacing|contrast|bright|move|shift|crop|büyü|küçü|boyut|kaydır|kontrast/u.test(s)) return false;
+    if (!/larger|smaller|enlarg|shrink|size|scal|width|height|spacing|contrast|bright|\bmov(?:e|ing)|reposition|shift|crop|büyü|küçü|boyut|kaydır|kontrast/u.test(s)) return false;
   }
   return true;
 }
 
 export function direction(s: string) {
   const t = normalized(s);
-  if (/move.*left|shift.*left|sola kaydır/.test(t)) return 'horizontal-';
-  if (/move.*right|shift.*right|sağa kaydır/.test(t)) return 'horizontal+';
+  if (/\b(remove|delete|sil)\b|kaldır/.test(t)) return 'remove';
+  // Require a movement verb and a destination, not just an object's location.
+  const move = /\b(?:move|shift|reposition)\b.*?\b(left|right|up|down)(?:ward[s]?)?(?=[.!?,]|$| to | by | for | so )/.exec(t)?.[1];
+  if (move === 'left' || /sola kaydır/.test(t)) return 'horizontal-';
+  if (move === 'right' || /sağa kaydır/.test(t)) return 'horizontal+';
+  if (move === 'up' || /yukarı kaydır/.test(t)) return 'vertical-';
+  if (move === 'down' || /aşağı kaydır/.test(t)) return 'vertical+';
   if (/\b(enlarge|bigger|larger|grow)\b|increase (the )?size|büyüt/.test(t)) return 'size+';
   if (/\b(shrink|smaller|downsize)\b|reduce (the )?size|küçült/.test(t)) return 'size-';
   if (/brighten|lighten|increase brightness|aydınlat|parlaklığını artır/.test(t)) return 'light+';
   if (/darken|\bdim\b|reduce brightness|karart|parlaklığını azalt/.test(t)) return 'light-';
-  if (/\b(remove|delete)\b|kaldır/.test(t)) return 'remove';
   return '';
 }
 
@@ -65,7 +76,7 @@ export function legacyRevisions(data: Partial<AnalysisResult>) {
     if (matches.length !== 1) return;
     const {id,label} = matches[0];
     const template = normalized(text).replace(normalized(label),' ');
-    const experiment = /^(test|try|deney|dene)\b/i.test(template);
+    const experiment = isExperiment(template);
     const removal = source === 'directives' && /^(remove|delete)\b|kaldır|\bsil\b/u.test(template);
     if (!actionable(template,experiment,removal ? 'remove' : undefined)) return;
     const related = Array.isArray(data.visualAssessments) ? data.visualAssessments.find(r=>r?.evidenceIds?.[0]===id && r.status==='evaluated' && !r.partialEvidence) : undefined;

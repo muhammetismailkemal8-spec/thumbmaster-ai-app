@@ -55,7 +55,8 @@ export function usageSummary(response: import('@google/genai').GenerateContentRe
   const input = count(usage?.promptTokenCount);
   const output = count(usage?.candidatesTokenCount);
   const thinking = count(usage?.thoughtsTokenCount);
-  const image = count(usage?.promptTokensDetails?.find(d => d.modality === 'IMAGE')?.tokenCount);
+  const details = usage?.promptTokensDetails;
+  const image = Array.isArray(details) ? count(details.find(d => d?.modality === 'IMAGE')?.tokenCount) : null;
   // Public catalog estimate, USD per million tokens. Never add image tokens to prompt twice.
   const estimatedUsd = model === 'gemini-3.1-flash-lite' && input !== null && output !== null &&
     thinking !== null && !usage?.cachedContentTokenCount

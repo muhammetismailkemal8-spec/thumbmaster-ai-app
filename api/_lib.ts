@@ -1,10 +1,10 @@
 import { legacyRevisions, editRelation } from '../src/utils/design-revisions.js';
 import { usageSummary } from './_gemini-errors.js';
 import { analysisSchema, validationSchema, systemInstruction } from './_analysis-contract.js';
-import { evidenceDiagnostics, evidenceIndex } from './_visual-evidence.js';
+import { evidenceDiagnostics, evidenceIndex, resolveReferences } from './_visual-evidence.js';
 import { filterProductEvidence } from './_product-evidence.js';
 import { geminiFailure, ResponseFailure } from './_gemini-errors.js';
-import { categoryDiagnostics, visualCategory, readVisualAssessments, regionRejectionCounts, visualInstruction } from './_visual-assessments.js';
+import { categoryDiagnostics, visualCategory, readVisualAssessments, regionRejectionCounts, visualInstruction, resolveProse } from './_visual-assessments.js';
 import { compatibleQuantityContext, mentionsQuantity, qaValuesDiffer } from '../src/utils/qa-values.js';
 import { reserveUpstashQuota, type QuotaReservation } from './_upstash-quota.js';
 import { matchesImageContainer } from './_image-structure.js';
@@ -570,6 +570,11 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
   const summaryStr = (input.summary || '').toLowerCase();
   const mainTopic = (extraction.mainTopic || '').toLowerCase();
   const combinedText = `${titleStr} ${summaryStr} ${mainTopic}`;
+  // Match whole cues. For example, "performance" contains the Turkish word "orman".
+  const mentionsCue = (text: string, cues: string[]) => {
+    const words = ' ' + text.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';
+    return cues.some(cue => words.includes(' ' + cue + ' '));
+  };
 
   if (reliable && !extraction.categoryAdherence && (categoryStr.includes('finance') || categoryStr.includes('business') || categoryStr.includes('finans'))) {
     const survivalOrGamingKeywords = [
@@ -577,7 +582,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
       'eating only', 'scorpions', 'snakes', 'scorpion', 'snake', 'akrep', 'yılan', 'kaçtım',
       'terk edilmiş', 'kutup', 'çöl', 'orman', 'last to leave', '24 hours in', 'extreme challenge'
     ];
-    const isExtremeSurvivalOrGaming = [titleStr, mainTopic].every(text => survivalOrGamingKeywords.some(k => text.includes(k)));
+    const isExtremeSurvivalOrGaming = [titleStr, mainTopic].every(text => mentionsCue(text, survivalOrGamingKeywords));
     const hasFinanceContext = [
       'money', 'dollar', 'crypto', 'stock', 'invest', 'business', 'wealth', 'rich', 'poor',
       'para', 'borsa', 'yatırım', 'şirket', 'gelir', 'kazanç', 'milyoner', 'bütçe', 'economy', 'finance', 'real estate'
@@ -599,7 +604,7 @@ export function validateAndEnforceScoreConsistency(input: ConsistencyValidationI
 
   if (reliable && !extraction.categoryAdherence && (categoryStr.includes('fitness') || categoryStr.includes('sports') || categoryStr.includes('spor'))) {
     const nonSportsKeywords = ['python', 'coding', 'javascript', 'bitcoin', 'crypto', 'how to code', 'financial analysis', 'stock market'];
-    const isNonSports = [titleStr, mainTopic].every(text => nonSportsKeywords.some(k => text.includes(k)));
+    const isNonSports = [titleStr, mainTopic].every(text => mentionsCue(text, nonSportsKeywords));
     if (isNonSports) {
       if (!contradictions.some(c => c.type === 'category_mismatch')) {
         contradictions.push({
@@ -1116,6 +1121,10 @@ export function parseAnalyzeModelResponse(resultText: string, schema?: Parameter
   try {
     if (!modelResponseFitsBudget(resultText)) throw new Error('Model response exceeded limits');
     const data = cleanAndParseJson(resultText);
+    // A null optional rating means abstention. Keep the other independent observations.
+    for (const field of ['visualImpact','readability','clarity','curiosity','titleThumbnailAlignment']) {
+      if (data?.[field] === null) delete data[field];
+    }
     if (!validModelObject(data, schema) ||
         (data.perceptionAnalysis?.visualScanpath !== undefined &&
           (!Array.isArray(data.perceptionAnalysis.visualScanpath) ||
@@ -1292,8 +1301,13 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     const index = evidenceIndex(parsedImage ? parsedData.structuredExtraction : undefined);
     parsedData.reportVersion = 2;
     parsedData.engineVersion = 6;
-    const cue = index.entries.get(parsedData.curiosityEvidenceId?.trim().toLowerCase());
-    if (cue) parsedData.curiosityEvidenceId = cue.id;
+    const cue = parsedData.curiosityEvidenceId
+      ? resolveReferences([parsedData.curiosityEvidenceId], index.entries, evidenceChecks, false).items[0]
+      : undefined;
+    if (cue) {
+      parsedData.curiosityEvidenceId = cue.id;
+      if (parsedData.curiosityReason) parsedData.curiosityReason = resolveProse(parsedData.curiosityReason, [cue]);
+    }
     if (!parsedImage || !cue || Number(cue.id.slice(1)) >= 16 || cue.confidence === 'low' || !parsedData.curiosityReason?.trim() ||
         parsedData.curiosityReason.length > VISUAL_LIMITS.description) {
       delete parsedData.curiosityReason;
@@ -1350,7 +1364,7 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     // Require both the supplied title and extracted OCR to support a quantity
     // before either the scoring engine or the QA adapter can act on a number.
     const extraction = parsedData.structuredExtraction;
-    screenComparisons(parsedData);
+    screenComparisons(parsedData, category, targetAudience, videoTitle);
     if (extraction) {
       const lines: string[] = extraction.ocrText ?? [];
       const supported = (title: unknown, thumbnail: unknown) =>
@@ -1605,6 +1619,7 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     parsedData.extraExperiments = legacy.rows.filter(r => r.intent === 'experiment');
     const notApplicable = reviews.filter(r => r.status === 'no_text' && r.explanation).map(r => r.category);
     const explanations = reviews.flatMap(r=>r.explanation ? [r.explanation.trim().toLowerCase()] : []);
+    if (parsedData.curiosityReason) explanations.push(parsedData.curiosityReason.trim().toLowerCase());
     const repeated = explanations.length !== new Set(explanations).size;
     let inconsistentStrength = false;
     for (const review of reviews) {

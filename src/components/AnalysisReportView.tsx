@@ -27,11 +27,12 @@ const qaStatusColor = {
 };
 
 interface ReportProps {
+  ownerUserId?: string | null;
   data: AnalysisResult;
   onGenerateConcept?: () => Promise<void>;
 }
 
-function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
+function AnalysisOverviewBanner({ data, onGenerateConcept, ownerUserId }: ReportProps) {
   const { t } = useLanguage();
 
   const missingRatings = Object.entries({
@@ -40,6 +41,8 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
     titleThumbnailAlignment: t.visualNames.titleMatch,
   }).filter(([key]) => Array.isArray(data.missingScores) && data.missingScores.includes(key))
     .map(([, label]) => label);
+  const missingVisual = Array.isArray(data.coverage?.missingVisual)
+    ? data.coverage.missingVisual.map(key => t.visualNames[key]).filter(Boolean) : [];
   const heading = useRef<HTMLHeadingElement>(null);
   React.useEffect(() => { heading.current?.focus(); }, [data.id]);
   const feed = useRef<HTMLElement>(null);
@@ -191,6 +194,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
             </>}
             {data.coverage && <p className="mt-2 text-xs text-sky-200">{t.scoreCoverage(data.coverage.core,data.coverage.visual)}</p>}
             {data.analysisCompletion === 'partial' && !Number.isFinite(data.overallCtrScore) && <p className="mt-2 text-xs text-amber-300">{t.partialAnalysis}</p>}
+            {missingVisual.length > 0 && <p className="mt-2 text-xs text-amber-200">{t.unratedCategories} · {missingVisual.join(', ')}</p>}
             {data.locatedCategories !== undefined && <p className="text-xs text-slate-400">{t.located(data.locatedCategories)}</p>}
             {data.coverage?.core === 5 && <details className="mt-2 text-xs text-slate-300">
               <summary className="cursor-pointer">{t.weights}</summary>{t.weightDetail}
@@ -207,7 +211,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
         </div>}
       </div>
       <section ref={feed} tabIndex={-1} aria-label={t.previewFeedAction} className="my-8 scroll-mt-24 rounded-2xl focus-visible:outline-2 focus-visible:outline-sky-400">
-        {data.uploadedImage && <YouTubeHomepagePreview thumbnailUrl={data.uploadedImage} videoTitle={data.videoTitle} channelName="Creator Studio" />}
+        {data.uploadedImage && <YouTubeHomepagePreview ownerUserId={ownerUserId} thumbnailUrl={data.uploadedImage} videoTitle={data.videoTitle} channelName="Creator Studio" />}
       </section>
       {data.uploadedImage ? <InteractiveVisualAnalysis key={data.id} data={data} imageUrl={data.uploadedImage} /> : <p className="my-6 rounded-xl border border-slate-700 p-4 text-sm text-slate-300">{t.visualImageUnavailable}</p>}
       <div className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-6">
@@ -251,7 +255,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept }: ReportProps) {
   );
 };
 
-export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConcept }) => {
+export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConcept, ownerUserId }) => {
   const { t } = useLanguage();
 
   const abTest = data.abTestDetails;
@@ -260,7 +264,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 px-4 py-6 text-slate-100">
-      <AnalysisOverviewBanner data={data} onGenerateConcept={onGenerateConcept} />
+      <AnalysisOverviewBanner ownerUserId={ownerUserId} data={data} onGenerateConcept={onGenerateConcept} />
       <ViewerInstinctCard data={data} />
 
       <details className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm">

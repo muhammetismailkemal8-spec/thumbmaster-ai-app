@@ -1,6 +1,11 @@
 import { belongsTo } from '../utils/local-history';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { ConceptResult, SavedAudit } from '../types';
+import type { AnalysisResult, ConceptResult, SavedAudit } from '../types';
+
+type ConceptPayload = Pick<AnalysisResult, 'videoTitle' | 'videoTopic' | 'videoContext' | 'category' | 'targetAudience'>;
+function transientAuthError(error: { status?: number; name?: string } | null) {
+  return error?.name === 'AuthRetryableFetchError' || error?.status === 429 || (error?.status ?? 0) >= 500;
+}
 
 export type ConceptErrorCode = 'sign_in_required' | 'session_expired' | 'beta_required' | 'auth_unavailable' |
   'quota_exceeded' | 'budget_unavailable' | 'ai_disabled' | 'model_error' | 'invalid_input' | 'request_failed';
@@ -45,7 +50,7 @@ export function createConceptClient(
     await auth.signOut({ scope: 'local' }).catch(() => {});
     throw new ConceptRequestError('session_expired');
   }
-  async function run(payload: { videoTitle?: string; videoTopic?: string; videoContext?: string }) {
+  async function run(payload: ConceptPayload) {
     // Capture the account at the click, before yielding to any queued auth change.
     const initialEpoch = epoch;
     await ready;
@@ -53,18 +58,24 @@ export function createConceptClient(
     const { data, error } = await auth.getSession().catch(() => { throw new ConceptRequestError('auth_unavailable'); });
     if (!disposed && !userId && initialEpoch !== epoch && error) throw new ConceptRequestError('session_expired');
     if (disposed || initialEpoch !== epoch) return null;
+    if (transientAuthError(error)) throw new ConceptRequestError('auth_unavailable');
     if (error) return expired();
     let session = data.session;
     if (!session && userId) return expired();
     if (!session) throw new ConceptRequestError('sign_in_required');
+    // Another tab can replace the SDK session before the broadcast event arrives.
+    // Drop the old click without refreshing or signing out the incoming account.
+    if (session.user.id !== userId) { identity(session.user.id); return null; }
     if (!session.expires_at || session.expires_at * 1000 <= Date.now() + 30_000) {
       const refreshed = await auth.refreshSession().catch(() => null);
       if (!disposed && !userId && initialEpoch !== epoch && (!refreshed || refreshed.error)) throw new ConceptRequestError('session_expired');
       if (disposed || initialEpoch !== epoch) return null;
-      if (!refreshed || refreshed.error || !refreshed.data.session) return expired();
+      if (!refreshed || transientAuthError(refreshed.error)) throw new ConceptRequestError('auth_unavailable');
+      if (refreshed.error || !refreshed.data.session) return expired();
       session = refreshed.data.session;
+      if (session.user.id !== userId) { identity(session.user.id); return null; }
     }
-    if (!session.access_token || !session.expires_at || session.expires_at * 1000 <= Date.now() || session.user.id !== userId) return expired();
+    if (!session.access_token || !session.expires_at || session.expires_at * 1000 <= Date.now()) return expired();
     const ownerUserId = session.user.id;
     const generation = epoch;
     const controller = new AbortController();
@@ -100,7 +111,7 @@ export function createConceptClient(
   }
   return {
     ready,
-    generate(payload: { videoTitle?: string; videoTopic?: string; videoContext?: string }) {
+    generate(payload: ConceptPayload) {
       // Synchronous lock covers token refresh and the HTTP request, including same-tick clicks.
       if (pending) return Promise.resolve(null);
       const operation = run(payload).finally(() => {

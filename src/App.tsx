@@ -67,6 +67,7 @@ export default function App() {
       const controller = createConceptClient(client.auth, id => {
         if (stopped) return;
         setSessionExpired(false);
+        historyOwner.current = undefined;
         invalidateRequests();
         setVerifiedId(null);
         setSavedAudits([]);
@@ -248,7 +249,8 @@ export default function App() {
         thumbnailUrl: input.thumbnailImage,
         ctrScore: analysisData.overallCtrScore,
         ctrGrade: analysisData.ctrGrade,
-        analysis: analysisData,
+        // Store the Base64 only once. readAudits restores it from thumbnailUrl.
+        analysis: { ...analysisData, uploadedImage: undefined },
       };
 
       saveAudit(newAudit);
@@ -352,14 +354,15 @@ export default function App() {
             {currentAnalysis && (
               <ResultBoundary key={currentAnalysis.id} fallback={resultFallback}>
                 <React.Suspense fallback={loading}>
-                  <AnalysisReportView key={`${currentAnalysis.id}:${authVersion}`} data={currentAnalysis} onGenerateConcept={async () => {
+                  <AnalysisReportView key={`${currentAnalysis.id}:${authVersion}`} ownerUserId={historyReady ? authUserId : ''} data={currentAnalysis} onGenerateConcept={async () => {
                     const generation = historyGeneration.current;
                     const source = currentAnalysis;
                     if (!conceptClient.current || authUnavailable) throw new ConceptRequestError('auth_unavailable');
                     let response;
                     try {
                       response = await conceptClient.current.generate({ videoTitle: source.videoTitle,
-                        videoTopic: source.videoTopic, videoContext: source.videoContext });
+                        videoTopic: source.videoTopic, videoContext: source.videoContext,
+                        targetAudience: source.targetAudience, category: source.category });
                     } catch (error) {
                       if (generation !== historyGeneration.current &&
                           !(error instanceof ConceptRequestError && error.code === 'session_expired' && historyOwner.current == null)) return;
@@ -406,6 +409,7 @@ export default function App() {
             <ResultBoundary fallback={resultFallback}>
               <React.Suspense fallback={loading}>
               <YouTubeHomepagePreview
+                ownerUserId={historyReady ? authUserId : ''}
                 thumbnailUrl={
                   currentAnalysis?.uploadedImage || currentConcept?.generatedImageUrl
                 }

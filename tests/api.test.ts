@@ -3027,7 +3027,9 @@ test('an unreadable OCR placeholder is not a visual observation', async t => {
   assert.equal(body.code, 'insufficient_observations');
 });
 import './visual.test.js';
+import './feed.test.js';
 import './evidence.test.js';
+import './state.test.js';
 
 test('v2 scores zero without imputing missing or inapplicable data', async t => {
   const base = { visualImpact:0, readability:0, curiosity:0, clarity:0, titleThumbnailAlignment:0,
@@ -3063,11 +3065,11 @@ function analysisTransport(t: TestContext, reply: (attempt: number) => Response)
     requests.push(JSON.parse(String(init?.body)));
     return reply(requests.length);
   });
-  async function submit() {
+  async function submit(category?:string) {
     const { handleAnalyzeThumbnailRequest } = await import('../api/_lib.js');
     const res = createResponse();
     await handleAnalyzeThumbnailRequest({ method: 'POST', ip: '2001:db8:2::' + (++fixtureAddress).toString(16),
-      body: { videoTitle: '7 AI Tools That Save You Hours', videoTopic: 'Synthetic comparison',
+      body: { category, videoTitle: '7 AI Tools That Save You Hours', videoTopic: 'Synthetic comparison',
         imageBase64: 'data:image/png;base64,' + fixturePng } }, res);
     assert.doesNotMatch(logs.join(''), /PRIVATE_SIGNAL|local-mock-only|7 AI Tools|Synthetic comparison|iVBOR/);
     assert.doesNotMatch(JSON.stringify(res.body), /PRIVATE_SIGNAL|local-mock-only/);
@@ -3088,7 +3090,7 @@ for (const [status, code, http, calls] of [
   [400, 'INVALID_ARGUMENT', 502, 1], [401, 'AUTH_FAILED', 502, 1],
   [403, 'PERMISSION_DENIED', 502, 1], [404, 'MODEL_NOT_FOUND', 502, 2],
   [429, 'RATE_LIMITED', 503, 2], [500, 'SERVICE_UNAVAILABLE', 503, 2],
-  [503, 'SERVICE_UNAVAILABLE', 503, 2],
+  [502, 'SERVICE_UNAVAILABLE', 503, 2], [503, 'SERVICE_UNAVAILABLE', 503, 2], [504, 'TIMEOUT', 504, 1],
 ] as const) {
   test('SDK HTTP ' + status + ' is classified safely and respects the attempt budget', async t => {
     const { submit, requests, logs } = analysisTransport(t, () => providerError(status));
@@ -3595,6 +3597,7 @@ test('audit: title keywords alone cannot impose a category cap without a matchin
   for(const [category,videoTitle,mainTopic] of [
     ['Finance & Business','How I survived a career change','Finding new clients'],
     ['Fitness & Sports','Python for runners','Marathon training'],
+    ['Finance & Business','Measuring performance','Portfolio performance'],
   ]){
     const result=validateAndEnforceScoreConsistency({category,videoTitle,structuredExtraction:{mainTopic},
       visualImpact:80,clarity:80,curiosity:80,readability:80,titleThumbnailAlignment:80});
@@ -3704,4 +3707,86 @@ test('V6 recovers old, grounded recommendations on saved reports without requiri
   assert.match(plan,/Highlight the lamp against the wall/);
   assert.match(plan,/Optional experiments/);
   assert.doesNotMatch(plan,/checkbox/);
+});
+
+test('V6.1 missing optional core score cannot discard valid observations or introduce a grade',async t=>{
+  const {status,body}=await analyzeModelReply(t,JSON.stringify({...casinoFixture(),clarity:null,visualImpact:0}));
+  assert.equal(status,200);
+  assert.equal(body.data.analysisCompletion,'partial');
+  assert.deepEqual(body.data.missingScores,['clarity']);
+  assert.equal(body.data.visualImpact,0);
+  assert.equal(body.data.visualAssessments[2].regions.length,1);
+  for (const field of ['clarity','overallCtrScore','overallAssessmentScore','ctrGrade']) assert.equal(body.data[field],undefined);
+});
+
+test('V6.1 curiosity cannot cite an unrelated slot or repeat another explanation as independent support',async t=>{
+  const fixture=casinoFixture();
+  for(const reason of ['What is [o15] hiding?',fixture.visualAssessments[0].explanation]) {
+    const {body}=await analyzeModelReply(t,JSON.stringify({...fixture,curiosityReason:reason}));
+    assert.equal(body.data.analysisCompletion,'partial');
+    assert.equal(body.data.ctrGrade,undefined);
+    assert.doesNotMatch(await renderAnalysisReport(body.data),/\[o15\]/);
+  }
+  const {body}=await analyzeModelReply(t,JSON.stringify({...fixture,curiosityReason:'How might [o1] work?',curiosityEvidenceId:'[O1]'}));
+  assert.equal(body.data.curiosityReason,'How might smart glasses with AI symbol work?');
+  assert.equal(body.data.analysisCompletion,'complete');
+});
+
+test('V6.1 claims about unselected audiences or categories cannot trigger scoring caps',async t=>{
+  const fixture=casinoFixture();
+  const contradictions=['category_mismatch','audience_mismatch'].map(type=>({...numericContradiction,
+    type,titleValue:'Fitness',thumbnailValue:'Gaming'}));
+  const {body}=await analyzeModelReply(t,JSON.stringify({...fixture,contradictions,structuredExtraction:{
+    ...fixture.structuredExtraction,categoryAdherence:{selectedCategory:'Fitness',detectedContentNiche:'Gaming',isConsistent:false},
+  }}));
+  assert.deepEqual(body.data.contradictions,[]);
+  assert.equal(body.data.overallAssessmentScore,93);
+  assert.equal(body.data.categoryAdherence,undefined);
+});
+
+test('V6.1 malformed optional provider usage cannot discard a valid response or trigger fallback',async t=>{
+  const {submit,requests}=analysisTransport(t,()=>Response.json({
+    usageMetadata:{promptTokensDetails:[null]},
+    candidates:[{content:{parts:[{text:JSON.stringify(casinoFixture())}]}}],
+  }));
+  assert.equal((await submit()).statusCode,200);
+  assert.equal(requests.length,1);
+});
+
+test('V6.1 overall and grade independently follow displayed half-point boundaries and genuine zeros',async t=>{
+  for (const [base,readability,total,grade] of [[100,100,100,'A+'],[0,0,0,'F'],[88,98,90,'A+'],[88,97,89,'A']] as const){
+    const fixture=casinoFixture();
+    Object.assign(fixture.visualAssessments[0],{intent:undefined});
+    const {body}=await analyzeModelReply(t,JSON.stringify({...fixture,visualImpact:base,readability,
+      clarity:base,curiosity:base,titleThumbnailAlignment:base}));
+    assert.equal(body.data.overallAssessmentScore,total);
+    assert.equal(body.data.ctrGrade,grade);
+  }
+});
+
+test('V6.1 SDK preserves declared category conflicts while ignoring unrelated metadata claims',async t=>{
+  const fixture=casinoFixture();
+  const {submit,requests}=analysisTransport(t,()=>candidate(JSON.stringify({...fixture,contradictions:[
+    {...numericContradiction,type:'category_mismatch',titleValue:'Travel',thumbnailValue:'Gaming'},
+  ]})));
+  const incorrect=await submit('Tech');
+  const correct=await submit('Travel');
+  assert.equal((incorrect.body as any).data.overallAssessmentScore,93);
+  assert.equal((correct.body as any).data.overallAssessmentScore,42);
+  assert.ok(requests[0].generationConfig.responseSchema.properties.structuredExtraction.properties.mainTopic);
+});
+
+test('V6.1 topic caps require a title quote and an independently extracted image cue', async t => {
+  const base = { ...casinoFixture(), structuredExtraction: { ...casinoFixture().structuredExtraction,
+    mainTopic:'A casino table' } };
+  for (const [titleValue,thumbnailValue,grounded] of [
+    ['tools','A casino table',false], ['fossils','spaceship',false],
+    ['fossil','A casino table',false], ['FOSSILS','A casino table',true],
+  ] as const) {
+    const {status,body} = await analyzeModelReply(t,JSON.stringify({...base,
+      contradictions:[{...numericContradiction,type:'topic_mismatch',titleValue,thumbnailValue}]}));
+    assert.equal(status,200);
+    assert.equal(body.data.overallAssessmentScore,grounded ? 35 : 93);
+    assert.equal(body.data.qaFindings.some((f:any)=>f.category==='topic_mismatch'),grounded);
+  }
 });
