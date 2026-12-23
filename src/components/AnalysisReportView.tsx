@@ -1,3 +1,5 @@
+import {reviewStrengths} from '../utils/review-strengths';
+import { CreativeDirectorReview } from './CreativeDirectorReview';
 import { groupFindings } from '../utils/qa-grouping';
 import { smartPlan } from '../utils/qa-revisions';
 import { ConceptRequestError } from '../auth/concept-client';
@@ -57,7 +59,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept, ownerUserId }: Report
 
   const grouped = React.useMemo(() => groupFindings(data.qaFindings,true), [data.qaFindings]);
   const plan = React.useMemo(() => smartPlan(data.qaFindings,t), [data.qaFindings,t]);
-  const strength = data.visualAssessments?.find(r => r.intent === 'strength' && r.evidence && r.explanation);
+  const strength = reviewStrengths(data)[0];
   const design = plan.filter(item => item.finding.checkType !== 'browser_image_measurement');
   const technical = plan.filter(item => item.finding.checkType === 'browser_image_measurement');
   const topIssue = grouped.find(g => g.finding.severity === 'critical')?.finding ?? design[0]?.finding ??
@@ -197,7 +199,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept, ownerUserId }: Report
           <div className="w-full shrink-0 rounded-2xl border border-slate-700 bg-slate-950 p-5 text-center md:w-48">
             <p className="text-xs font-semibold uppercase text-slate-400">{t.heuristicAssessment}</p>
             {!Number.isFinite(data.overallCtrScore) ? <>
-              <p className="my-2 text-amber-300">{t.missingScores}</p><p className="text-xs text-slate-300">{t.scoreInfo}</p>
+              <p className="my-2 text-amber-300">{data.engineVersion===7.1?'Overall score unavailable':t.missingScores}</p><p className="text-xs text-slate-300">{data.engineVersion===7.1?'A complete, evidence-linked report is required.':t.scoreInfo}</p>
               {missingRatings.length > 0 && <p className="mt-2 text-xs text-amber-200">{t.missingRatings} · {missingRatings.join(', ')}</p>}
             </> : <>
             {data.analysisCompletion === 'partial' && <p className="my-2 text-xs font-bold text-amber-200">{t.provisional}</p>}
@@ -225,6 +227,7 @@ function AnalysisOverviewBanner({ data, onGenerateConcept, ownerUserId }: Report
           {technical.length > 0 && <p className="text-xs text-slate-300"><strong>{t.exportCheck}</strong> · {technical[0].action}</p>}
         </div>}
       </div>
+      <CreativeDirectorReview data={data} />
       <section ref={feed} tabIndex={-1} aria-label={t.previewFeedAction} className="my-8 scroll-mt-24 rounded-2xl focus-visible:outline-2 focus-visible:outline-sky-400">
         {data.uploadedImage && <YouTubeHomepagePreview ownerUserId={ownerUserId} thumbnailUrl={data.uploadedImage} videoTitle={data.videoTitle} channelName="Creator Studio" />}
       </section>
@@ -775,7 +778,7 @@ export const AnalysisReportView: React.FC<ReportProps> = ({ data, onGenerateConc
           </div>
 
           </>}
-          {data.engineVersion !== 6 && <>
+          {!data.engineVersion && <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Strengths */}
             <div className="bg-slate-900/90 rounded-2xl border border-emerald-500/20 p-6 space-y-4">

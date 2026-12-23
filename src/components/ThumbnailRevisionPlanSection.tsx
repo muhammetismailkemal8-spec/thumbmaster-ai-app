@@ -1,3 +1,4 @@
+import {reviewStrengths} from '../utils/review-strengths';
 import { legacyRevisions, editRelation } from '../utils/design-revisions';
 import { getQaFindingRegions } from '../utils/qa-regions';
 import React, { useState } from 'react';
@@ -9,7 +10,7 @@ import { smartPlan, progressKey, readRevisionProgress, saveRevisionProgress } fr
 export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan?: ReturnType<typeof smartPlan>; onRegion?: (f:QaFinding)=>void }> = ({ data, plan, onRegion }) => {
   const { t } = useLanguage();
   const items = plan ?? smartPlan(data.qaFindings,t);
-  const strengths = data.visualAssessments?.filter(r => r.intent === 'strength' && r.evidence && r.explanation) ?? [];
+  const strengths = reviewStrengths(data);
   const legacy = data.engineVersion ? [] : legacyRevisions(data).rows;
   // Two instances can have the same label and the same instruction. IDs are
   // scoped to this report. Only fall back to the label on older records.
@@ -21,12 +22,13 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
     const id = row.evidenceIds?.[0];
     const overlaps = (other?: string, target?: string, label?: string) =>
       other && (id && target ? id === target : evidence === label) && editRelation(other,action) !== 'compatible';
+    if (row.sourceId) { experiments.push(row); continue; }
     if (items.some(({finding}) => overlaps(finding.recommendedAction, finding.evidence[0]?.evidenceId, finding.evidence[0]?.value)) ||
         experiments.some(r => overlaps(r.action,r.evidenceIds?.[0],r.evidence))) continue;
     experiments.push(row);
   }
   const section = (item: typeof items[number]) => item.finding.checkType === 'browser_image_measurement'
-    ? t.technicalHeading : item.severity === 'critical' ? t.criticalFixes : t.improvementsHeading;
+    ? t.technicalHeading : item.severity === 'critical' ? t.criticalFixes : item.finding.impact==='high' ? 'High-impact design improvements' : t.improvementsHeading;
   const [progress, setProgress] = useState<RevisionProgress[]>(() => {
     try {
       return data.id && typeof window !== 'undefined' ? readRevisionProgress(window.localStorage, data.id) : [];
@@ -80,7 +82,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
   };
 
   return (
-    <section aria-labelledby="revision-checklist-title" className="min-w-0 space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-6">
+    <section aria-labelledby="revision-checklist-title" className="min-w-0 space-y-4 [overflow-wrap:anywhere] rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="revision-checklist-title" className="text-lg font-bold text-white">{t.qaRevisionChecklist}</h2>
         {(items.length > 0 || experiments.length > 0) && (
@@ -93,7 +95,7 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
       {storageError && <p role="status" className="text-sm text-amber-300">{t.progressWarning}</p>}
       {strengths.length > 0 && <div className="space-y-1 text-sm text-emerald-200 break-words">
         <h3 className="font-semibold">{t.strengthHeading}</h3>
-        {strengths.map(r => <p key={r.category}>{r.evidence} · {r.explanation}</p>)}
+        {strengths.map((r,i) => <p key={i}>{r.evidence} · {r.explanation}</p>)}
       </div>}
       {(data.analysisCompletion === 'complete' || (!data.analysisCompletion && data.coverage?.visual === 6 && data.coverage.core === 5)) && !data.qaFindingsUnavailable &&
         !data.qaFindings?.some(f => f.severity === 'critical') && <p className="text-sm text-slate-300">{t.noCritical}</p>}
@@ -116,6 +118,8 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
                   <input type="checkbox" checked={completed.has(findingId)} onChange={() => toggle(findingId)} className="mt-1 h-4 w-4 shrink-0 accent-amber-400" />
                   <span className="min-w-0 break-words">{action}</span>
                 </label>
+                {finding.benefit && <p className="pl-7 text-xs text-slate-300">Expected change · {finding.benefit}</p>}
+                {finding.sourceId && <a className="block pl-7 text-xs text-sky-300 underline" href={'#review-'+finding.sourceId}>Read original advice</a>}
                 {finding.verification && <p className="pl-7 text-xs text-slate-300">{t.verifyEdit} · {finding.verification}</p>}
                 <a className="inline-block pl-7 text-xs font-semibold text-sky-300 underline" href={`#qa-finding-${encodeURIComponent(findingId)}`}>
                   {t.qaStatuses[severity === 'critical' ? 'critical' : 'warning']} · {t.qaRevisionViewFinding}
@@ -132,6 +136,8 @@ export const ThumbnailRevisionPlanSection: React.FC<{ data: AnalysisResult; plan
         <p className="text-xs text-slate-400">{t.experimentNote}</p>
         {experiments.map((r,i) => <div key={i}><p>{r.action}</p>
           <p className="text-xs text-slate-300">{r.evidence} · {r.explanation}</p>
+          {r.benefit && <p className="text-xs text-slate-300">Expected change · {r.benefit}</p>}
+          {r.sourceId && <a className="text-xs text-sky-300 underline" href={'#review-'+r.sourceId}>Read original advice</a>}
           {r.verification && <p className="text-xs text-slate-300">{t.verifyEdit} · {r.verification}</p>}</div>)}
       </div>}
           {copyStatus !== 'idle' && (

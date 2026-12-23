@@ -369,7 +369,7 @@ export const validationSchema = {
     viewerInstinct: {
       type: Type.ARRAY,
       description: 'Up to three distinct visible cues, or an empty array when unsupported.',
-      maxItems: 3,
+      maxItems: '3',
       items: {
         type: Type.OBJECT,
         properties: {

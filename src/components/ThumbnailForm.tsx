@@ -8,6 +8,8 @@ import { useLanguage } from '../context/LanguageContext';
 interface ThumbnailFormProps {
   onSubmit: (data: VideoInput) => void;
   isLoading: boolean;
+  organizing?:boolean;
+  onCancel?:()=>void;
 }
 
 const MAX_IMAGE_WIDTH = 1600;
@@ -68,7 +70,7 @@ async function prepareImageForUpload(file: File) {
   }
 }
 
-export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoading }) => {
+export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoading, organizing, onCancel }) => {
   const { t } = useLanguage();
 
   const DEMO_PRESETS = [
@@ -354,7 +356,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
               </button>
             </div>
           )}
-          <span role="status" className="text-sm">{processing ? t.processingImage : isLoading ? t.loadingText : ''}</span>
+          <span role="status" className="text-sm">{processing ? t.processingImage : isLoading ? (organizing ? 'Organizing your assessment…' : 'Analyzing your thumbnail…') : ''}</span>
           {uploadError && <p role="alert" className="text-sm text-rose-300">{uploadError}</p>}
           {preparedImage && (
             <details className="rounded-lg border border-slate-800 p-3 text-sm">
@@ -392,7 +394,7 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
           {isLoading ? (
             <>
               <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              <span>{t.loadingText}</span>
+              <span>{(organizing ? 'Organizing your assessment…' : 'Analyzing your thumbnail…')}</span>
             </>
           ) : (
             <>
@@ -401,6 +403,9 @@ export const ThumbnailForm: React.FC<ThumbnailFormProps> = ({ onSubmit, isLoadin
             </>
           )}
         </button>
+        {isLoading && onCancel && <button type="button" className="block mx-auto rounded-lg border border-slate-600 px-4 py-2 text-sm" onClick={onCancel}>
+          Cancel analysis
+        </button>}
       </form>
     </div>
   );

@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { runTwoStage } from './_two-stage.js';
+import { explicitListConflict, validComparisons, mapScores, projectStructure, resolveCritique } from './_review-links.js';
+import { validateQaFindings } from './qa-findings.js';
 import { legacyRevisions, editRelation } from '../src/utils/design-revisions.js';
 import { usageSummary } from './_gemini-errors.js';
 import { analysisSchema, validationSchema, systemInstruction } from './_analysis-contract.js';
@@ -12,7 +16,7 @@ import { screenComparisons, reliableExtraction, hasAnalysisObservation, modelRes
 import { isIP } from 'node:net';
 import { normalizeViewerInstinct } from '../src/utils/viewer-instinct.js';
 import { VISUAL_KEYS, type VisualAssessment, VISUAL_LIMITS } from '../src/types.js';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Type, type GenerateContentConfig, type GenerateContentParameters, type Schema, type Part } from '@google/genai';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAnalyzeQaFindings } from './qa-findings.js';
 import { executeMultiStageThumbnailPromptPipeline } from './thumbnail-prompt-pipeline.js';
@@ -1022,8 +1026,8 @@ export interface GenAIFallbackOptions {
   requestId?: string;
   reserveFallback?: () => Promise<void>;
   systemInstruction?: string;
-  contents: any;
-  responseSchema?: any;
+  contents: GenerateContentParameters['contents'];
+  responseSchema?: Schema;
   responseMimeType?: string;
 }
 
@@ -1049,7 +1053,7 @@ export async function generateContentWithFallback(
     const { model, thinkingBudget } = candidateModels[i];
     const started = Date.now();
     let usage: ReturnType<typeof usageSummary> | undefined;
-    const config: any = { abortSignal: signal, maxOutputTokens: 12_288 };
+    const config: GenerateContentConfig = { abortSignal: signal, maxOutputTokens: 12_288 };
     try {
       if (options.systemInstruction) {
         config.systemInstruction = options.systemInstruction;
@@ -1175,6 +1179,24 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
 
   if (productionAiClosed()) return rejectDisabledProductionAi(res);
 
+  let staged: Awaited<ReturnType<typeof runTwoStage>> | undefined;
+  let streaming = false;
+  const cancel = new AbortController();
+  const disconnect = () => { if (!res.writableEnded) cancel.abort(); };
+  let quota: () => {remaining:number;limit:number;resetAt:string};
+  const deliver = (data:object) => {
+    if (cancel.signal.aborted) return;
+    const payload = {success:true,data,quota:quota()};
+    if (streaming) return res.end(JSON.stringify(payload)+'\n');
+    return res.status(200).json(payload);
+  };
+  const partial = (reason:string) => {
+    if (!staged) return;
+    if (!staged.reason) staged.finish('partial',{reason});
+    return deliver({engineVersion:7.1,reportVersion:2,...staged.critique,analysisCompletion:'partial',partialReason:reason,
+      qaFindings:[],qaFindingsUnavailable:true,visualAssessments:[],locatedCategories:0,
+      coverage:{core:0,visual:0,missingVisual:VISUAL_KEYS}});
+  };
   try {
     const authHeader = req.headers?.authorization || req.headers?.Authorization;
     const authResult = await verifyAuthHeader(authHeader);
@@ -1247,51 +1269,78 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       });
     }
 
+    if (req.aborted || res.destroyed) return;
     // Validate local configuration before consuming quota. The SDK sends nothing until generation.
     const ai = getGenAIClient();
     if (isProtectedQaPreview()) allowedLimit = QA_ATTEMPTS;
     const record = await reserveDailyQuota(key, allowedLimit);
     if (record.state !== 'reserved') return rejectQuota(req, res, record, allowedLimit);
 
-    const parts: any[] = [];
-    let userPrompt: string;
-
-    if (parsedImage) {
-      parts.push({
-        inlineData: {
-          mimeType: parsedImage.mimeType,
-          data: parsedImage.data,
-        },
-      });
-      userPrompt = 'Inspect the image before comparing the metadata. Report only supported assessments and edits.';
-    } else {
-      userPrompt = 'No image. Give a brief based on the metadata only. Do not invent observations or ratings.';
-    }
-
-    parts.push({ text: userPrompt }, { text: JSON.stringify({ videoTitle, videoTopic, videoContext, targetAudience, category }) });
-
     const edgeId = process.env.VERCEL === '1' ? req.headers?.['x-vercel-id'] : undefined;
     const requestId = typeof edgeId === 'string' && /^(?:[a-z]{3}\d::?){0,4}[a-z0-9]{3,12}-\d{10,16}-[a-f0-9]{6,24}$/i.test(edgeId)
       ? edgeId : undefined;
-    const analysisOptions = {
-      requestId,
-      reserveFallback: fallbackReservation(key, allowedLimit),
-      systemInstruction: systemInstruction + visualInstruction,
-      contents: { parts },
-      responseMimeType: 'application/json',
-    };
+    quota = () => ({remaining:Math.max(0, allowedLimit-record.count),limit:allowedLimit,
+      resetAt:new Date(record.resetTime).toISOString()});
     const schema = validationSchema;
-    const requestSchema = analysisSchema();
-    const resultText = await generateContentWithFallback(ai, {
-      ...analysisOptions, responseSchema: requestSchema,
-    }, 'analyze-thumbnail');
+    let parsedData: ReturnType<typeof cleanAndParseJson>;
+    // The new QA client negotiates a progressive report. Legacy JSON clients,
+    // metadata-only requests and Production retain their V6 contract.
+    if (parsedImage && isProtectedQaPreview() && req.headers?.accept?.includes('application/x-ndjson')) {
+      req.once?.('aborted', disconnect);
+      res.once?.('close', disconnect);
+      staged = await runTwoStage(ai,{
+        image:parsedImage,context:{videoTitle,videoTopic,videoContext,targetAudience,category},
+        language:body.language==='tr'?'Turkish':'English',
+      },{
+        signal:cancel.signal, requestId:requestId??randomUUID(),
+        reserveSecond:async()=>reserveQaAttempt().state==='reserved',
+        onCritique:critique=>{
+          res.setHeader('Content-Type','application/x-ndjson; charset=utf-8');
+          res.setHeader('Cache-Control','no-store');
+          streaming=true;
+          res.write(JSON.stringify({stage:'structure',...critique})+'\n');
+        },
+      });
+      if(!staged.raw) return partial(staged.reason??'invalid_structure');
+      parsedData=projectStructure(staged.raw);
+      if(!parsedData) return partial('invalid_structure');
+    } else {
+      const parts: Part[] = [];
+      let userPrompt: string;
 
-    const parsed = parseAnalyzeModelResponse(resultText, validationSchema, requestId);
-    if (parsed.ok === false) return res.status(502).json(parsed.body);
+      if (parsedImage) {
+        parts.push({
+          inlineData: {
+            mimeType: parsedImage.mimeType,
+            data: parsedImage.data,
+          },
+        });
+        userPrompt = 'Inspect the image before comparing the metadata. Report only supported assessments and edits.';
+      } else {
+        userPrompt = 'No image. Give a brief based on the metadata only. Do not invent observations or ratings.';
+      }
+
+      parts.push({ text: userPrompt }, { text: JSON.stringify({ videoTitle, videoTopic, videoContext, targetAudience, category }) });
+
+      const analysisOptions = {
+        requestId,
+        reserveFallback: fallbackReservation(key, allowedLimit),
+        systemInstruction: systemInstruction + visualInstruction,
+        contents: { parts },
+        responseMimeType: 'application/json',
+      };
+      const requestSchema = analysisSchema();
+      const resultText = await generateContentWithFallback(ai, {
+        ...analysisOptions, responseSchema: requestSchema,
+      }, 'analyze-thumbnail');
+
+      const parsed = parseAnalyzeModelResponse(resultText, validationSchema, requestId);
+      if (parsed.ok === false) return res.status(502).json(parsed.body);
+      parsedData=parsed.data;
+    }
     // Only admit analysis fields. The model does not control application state or history.
     const aliasesFromLegacy = new Set(['visualHierarchyScore', 'readabilityScore', 'emotionScore',
       'focalPointScore', 'titleSynergyScore']);
-    const parsedData = parsed.data;
     for (const field of Object.keys(parsedData)) {
       if (!Object.hasOwn(schema.properties, field) && !aliasesFromLegacy.has(field)) delete parsedData[field];
     }
@@ -1300,7 +1349,7 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     const evidenceChecks = evidenceDiagnostics();
     const index = evidenceIndex(parsedImage ? parsedData.structuredExtraction : undefined);
     parsedData.reportVersion = 2;
-    parsedData.engineVersion = 6;
+    parsedData.engineVersion = staged ? 7.1 : 6;
     const cue = parsedData.curiosityEvidenceId
       ? resolveReferences([parsedData.curiosityEvidenceId], index.entries, evidenceChecks, false).items[0]
       : undefined;
@@ -1320,6 +1369,7 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     parsedData.visualAssessments = parsedImage ? readVisualAssessments(
       visualRows, parsedData.structuredExtraction, parsedData.visualRegions, regionRejections, categoryChecks, evidenceChecks, index,
     ) : [];
+    if (staged) mapScores(parsedData,visualRows,parsedData.visualAssessments);
     const referenced = new Set(parsedData.visualAssessments.flatMap((r: VisualAssessment) =>
       r.evidence ? r.evidenceIds ?? [] : []));
     if (parsedData.curiosityEvidenceId) referenced.add(parsedData.curiosityEvidenceId);
@@ -1371,6 +1421,10 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
         typeof title === 'string' && typeof thumbnail === 'string' &&
         mentionsQuantity(videoTitle, title) && compatibleQuantityContext(videoTitle, lines, title, thumbnail) &&
         lines.some(line => mentionsQuantity(line, thumbnail));
+      if(staged && extraction.confidenceLevel==='high'){
+        const conflict=explicitListConflict(videoTitle,lines);
+        if(conflict) extraction.numbersAndQuantities=conflict;
+      }
       const numbers = extraction.numbersAndQuantities;
       if (numbers?.hasConflict && !supported(numbers.titleNumbers?.join(', '), numbers.thumbnailNumbers?.join(', '))) {
         numbers.hasConflict = false;
@@ -1382,6 +1436,7 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     }
     filterProductEvidence(parsedData, videoTitle);
     if (!hasAnalysisObservation(parsedData)) {
+      if (staged) return partial('insufficient_observations');
       console.error(JSON.stringify({ operation: 'analyze-thumbnail', requestId, stage: 'insufficient_observations',
         errorCode: 'GEMINI_RESPONSE_VALIDATION_FAILED' }));
       return res.status(502).json({ success: false, code: 'insufficient_observations',
@@ -1635,7 +1690,27 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       delete parsedData.ctrGrade;
       delete parsedData.overallAssessmentScore;
     }
-    if (isProtectedQaPreview()) {
+    if (staged) {
+      Object.assign(parsedData, staged.critique);
+      const links = resolveCritique(staged.critique, staged.raw?.sourceLinks, reviews, index.entries,
+        qaFindings, consistencyResult.hasDirectContradiction,parsedData);
+      if (!validateQaFindings(qaFindings)) return partial('invalid_structure');
+      parsedData.reviewLinks = links.accepted;
+      parsedData.extraExperiments = links.extras;
+      if (links.incomplete || !validComparisons(staged.raw?.contradictions)) {
+        parsedData.analysisCompletion='partial';
+        parsedData.partialReason='source_gaps';
+      }
+      if (parsedData.analysisCompletion==='partial') {
+        parsedData.partialReason ??= 'missing_assessments';
+        for(const key of ['overallAssessmentScore','overallCtrScore','rawScore','ctrGrade','scoringFormula',
+          'isCapped','appliedCap','capReason']) delete parsedData[key];
+      }
+      staged.finish(parsedData.analysisCompletion, {...links.metrics, evidenceCount:index.entries.size,
+        core:parsedData.coverage.core, visual:parsedData.coverage.visual,
+        acceptedRegions:reviews.reduce((n,r)=>n+r.regions.length,0),
+        rejectedRegions:Object.values(regionRejections).reduce((a,b)=>a+b,0),regionRejections});
+    } else if (isProtectedQaPreview()) {
       // Count only fixed decision labels. Never record the provider's prose.
       const designDecisions = {strength:0, observe:0, improve:0, experiment:0, unspecified:0, missingAction:0};
       for (const row of visualRows) {
@@ -1685,21 +1760,11 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
       parsedData.videoContext = videoContext;
     }
 
-    const remaining = Math.max(0, allowedLimit - record.count);
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        ...parsedData, qaFindings, viewerInstinct,
-        ...(adaptedQaFindings === null ? { qaFindingsUnavailable: true } : {}),
-      },
-      quota: {
-        remaining,
-        limit: allowedLimit,
-        resetAt: new Date(record.resetTime).toISOString(),
-      },
-    });
-  } catch (error: any) {
+    return deliver({...parsedData, qaFindings, viewerInstinct,
+      ...(adaptedQaFindings === null ? { qaFindingsUnavailable: true } : {})});
+  } catch (error: unknown) {
+    if (cancel.signal.aborted) return;
+    if (staged) return partial('invalid_structure');
     if (error instanceof FallbackQuotaError) return rejectQuota(req, res, error.reservation, error.limit);
     const { errorCode } = geminiFailure(error);
     const fail = (status: number, code: string, message: string) =>
@@ -1733,6 +1798,9 @@ export async function handleAnalyzeThumbnailRequest(req: any, res: any) {
     }
     console.error('Thumbnail analysis request failed.');
     return fail(500, 'analysis_failed', 'Thumbnail analysis failed. Please try again.');
+  } finally {
+    req.off?.('aborted',disconnect);
+    res.off?.('close',disconnect);
   }
 }
 

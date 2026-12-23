@@ -90,7 +90,7 @@ export function screenComparisons(data: Record<string, any>, category: string, a
     (c.type !== 'language_mismatch' || extraction?.ocrText?.some((s: string) => s.trim())));
 }
 
-const comparisonTypes = new Set(['category_mismatch','audience_mismatch','topic_mismatch',
+export const comparisonTypes = new Set(['category_mismatch','audience_mismatch','topic_mismatch',
   'numeric_conflict','brand_conflict','model_conflict','person_mismatch','emotional_conflict',
   'adjective_polarity_conflict','language_mismatch']);
 

@@ -99,6 +99,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       year: 'numeric',
                     })}
                   </span>
+                  {audit.analysis?.engineVersion===7.1 && <p className="text-xs text-sky-300">V7.1 · {audit.analysis.analysisCompletion==='complete'?'Complete':'Partial'}</p>}
+                  {audit.analysis?.engineVersion===6 && <p className="text-xs text-sky-300">V6</p>}
                   <h3 className="text-sm font-bold text-white line-clamp-1 mt-0.5">"{audit.videoTitle}"</h3>
                 </div>
 

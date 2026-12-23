@@ -1,3 +1,4 @@
+import { Type } from '@google/genai';
 import { VISUAL_KEYS } from '../src/types.js';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
@@ -3207,7 +3208,7 @@ test('field violation selects the base schema but a failed reservation prevents 
   const denied = new Error('quota exhausted');
   await assert.rejects(generateContentWithFallback(getGenAIClient(), {
     contents: 'Synthetic comparison',
-    responseSchema: { type: 'OBJECT', properties: { visualAssessments: { type: 'STRING' } } },
+    responseSchema: { type: Type.OBJECT, properties: { visualAssessments: { type: Type.STRING } } },
     reserveFallback: async () => { reservations++; throw denied; },
   }, 'analyze-thumbnail'), err => err === denied);
   assert.equal(reservations, 1);

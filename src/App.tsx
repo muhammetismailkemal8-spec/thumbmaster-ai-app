@@ -1,3 +1,4 @@
+import {readAssessment} from './utils/analysis-stream';
 import React, { useState, useEffect, useRef } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getBrowserSupabase } from './auth/supabase';
@@ -31,6 +32,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppView>('app');
   const historyGeneration = useRef(0);
   const analysisPending = useRef<AbortController | null>(null);
+  const [organizing, setOrganizing] = useState(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -152,7 +154,7 @@ export default function App() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json',
+        Accept: 'application/x-ndjson, application/json',
       },
       body: JSON.stringify(payload),
       signal,
@@ -160,7 +162,9 @@ export default function App() {
 
     let resData: any = null;
     const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
+    if (contentType.includes('application/x-ndjson')) {
+      resData=await readAssessment(response,signal,()=>{if(!signal.aborted)setOrganizing(true);});
+    } else if (contentType.includes('application/json')) {
       try {
         resData = await response.json();
       } catch {
@@ -210,6 +214,7 @@ export default function App() {
     setCurrentAnalysis(null);
     setCurrentConcept(null);
     const generation = ++historyGeneration.current;
+    setOrganizing(false);
     setIsLoading(true);
     setErrorMessage(null);
 
@@ -256,7 +261,7 @@ export default function App() {
       saveAudit(newAudit);
     } catch (err: any) {
       if (historyGeneration.current !== generation) return;
-      console.error('Thumbnail analysis failed.');
+
       setErrorMessage(err instanceof AnalysisFailure ? err.message :
         err?.name === 'TimeoutError' ? t.analysisTimedOut : t.analysisConnection);
     } finally {
@@ -339,7 +344,11 @@ export default function App() {
         {(activeTab === 'app' || isLoading || errorMessage) && (
           <div hidden={activeTab !== 'app'} className="py-8 space-y-10">
             {/* Form Inputs */}
-            <ThumbnailForm key={authVersion} onSubmit={handleFormSubmit} isLoading={isLoading} />
+            <ThumbnailForm key={authVersion} onSubmit={handleFormSubmit} isLoading={isLoading}
+              organizing={organizing} onCancel={()=>{
+                invalidateRequests();
+                requestAnimationFrame(() => document.getElementById('video-title')?.focus());
+              }} />
 
             {/* Error Message */}
             {errorMessage && (

@@ -101,8 +101,10 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
     ...(data.contradictions?.length ? [category('contradictions', AlertOctagon)] : []),
     category('mobileView', Smartphone),
   ];
-  const revision = assessment?.action && data.qaFindings?.find(f => f.category === assessment.category &&
-    f.recommendedAction === assessment.action && f.evidence[0]?.evidenceId === assessment.evidenceIds?.[0]);
+  const revisions = data.qaFindings?.filter(f => data.engineVersion===7.1
+    ? f.sourceId && f.category===selectedCategory
+    : assessment?.action && f.category===assessment.category &&
+      f.recommendedAction===assessment.action && f.evidence[0]?.evidenceId===assessment.evidenceIds?.[0])??[];
   const active = categories.find(item => item.key === selectedCategory);
   const status = selectedCategory === 'readability' && noText ? 'no_text' :
     assessment?.status ?? (active?.score === undefined ? 'unavailable' : 'evaluated');
@@ -319,9 +321,9 @@ export const InteractiveVisualAnalysis: React.FC<InteractiveVisualAnalysisProps>
               <p>{mobile && feedback.mobileView && <strong>{t.aiMobile} · </strong>}{assessment?.explanation || (!assessment && feedback[selectedCategory])}</p>
               {selectedCategory === 'curiosity' && data.curiosityReason && <p>{t.qaEvidence} · {data.visualEvidence?.find(e=>e.id===data.curiosityEvidenceId)?.label}</p>}
               {assessment?.evidence && <p>{t.qaEvidence} · {labels?.length ? labels.join(' · ') : assessment.evidence}</p>}
-              {revision && <a className="block text-sky-300 underline" href={`#qa-finding-${encodeURIComponent(revision.id)}`}>
-                {t.recommendedFix} · {t.qaRevisionViewFinding}
-              </a>}
+              {revisions.map((revision,i)=><a key={revision.id} className="block text-sky-300 underline" href={`#qa-finding-${encodeURIComponent(revision.id)}`}>
+                {t.recommendedFix} {revisions.length>1?i+1:null} · {t.qaRevisionViewFinding}
+              </a>)}
               {selectedCategory === 'readability' && Array.isArray(ocr) && !!ocr.length && <p>{t.qaEvidenceSources.thumbnail} · {ocr.join(' · ')}</p>}
               {selectedCategory === 'visualFocus' && data.perceptionAnalysis?.visualScanpath?.map((step,i) => <p key={i}>{step}</p>)}
               {regions.length ? <ol className="list-decimal pl-5 text-amber-200">

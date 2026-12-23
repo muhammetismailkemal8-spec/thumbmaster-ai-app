@@ -96,7 +96,7 @@ export function smartPlan(findings: QaFinding[] = [], t: typeof englishTranslati
     const action = comparison ? t.qaRevisionInstruction(comparison.thumbnailValue,comparison.titleValue)
       : measured ? t.technicalEdit[finding.category] : index >= 0 ? finding.recommendedAction : undefined;
     if (!action) return [];
-    const priority = comparison ? (finding.severity === 'critical' ? 1 : 2) : measured ? 6 : 3 + Math.min(index,2);
+    const priority = comparison ? (finding.severity === 'critical' ? 1 : 2) : measured ? 6 : finding.impact==='high' ? 2.5 : 3 + Math.min(index,2);
     return [{id: 'revision-' + finding.id, findingId: finding.id, severity:finding.severity,
       priority, action, finding, comparison}];
   }).sort((a,b) => a.priority-b.priority);

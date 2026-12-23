@@ -28,3 +28,13 @@ Keep Vercel Authentication enabled for `feature/thumbnail-qa-revision`. Only thi
 All other Previews and Production require shared Redis reservations. When the budget is missing or Redis is unavailable, eligible AI requests return 503. Exhaustion returns 429. The simulator, saved reports and local image measurements remain available. Production also requires an explicit `PRODUCTION_AI_ENABLED=true` before paid requests are allowed.
 
 Keep QA changes on the feature branch until one synthetic thumbnail analysis succeeds on the branch Preview. Check that the analysis response contains the quota result and a `qaFindings` array. A successful health endpoint alone does not exercise Redis or Gemini. Verify the Production Redis resource separately before merging, then check the analysis flow once on the live domain. After a Git rollback, verify that the proposed release diff restores the intended changes relative to the current `main` tree.
+
+### QA analysis protocol 7.1
+
+The QA web client sends `Accept: application/x-ndjson, application/json` to the existing analysis endpoint. Only an image on the protected QA branch Preview can take the progressive path. Standard JSON requests retain the single-stage V6 contract, including on Production. To roll back the QA UI protocol, request only `application/json` before starting a new analysis. Never replay a failed analysis automatically. Clients cannot name models.
+
+The first call asks for a natural-language critique. A completed review is sent as a newline-delimited checkpoint when organization begins. The next line is the final result. Always handle ordinary JSON too, including early errors and a one-attempt partial result. Each stage consumes one of five instance-local attempts. They share 25 seconds and there is no third call. The second stage receives the same image again. Missing references, unsupported edits or incomplete ratings can produce a partial report without an overall grade. A link verifies attribution to a source span, not whether the interpretation or box is correct.
+
+### Offline quality comparison
+
+Run `node --import tsx tests/benchmark.mjs` to print the scenario list and human review weights. See [the comparison protocol](tests/benchmark.md). The tool makes no network requests.
